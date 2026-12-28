@@ -35,7 +35,7 @@ Measurements stay on the device for 31 days of use and are not exported. A day e
 
 Use a fresh disposable AVD with no accounts. Verify the AVD name, emulator serial and absence of an existing owner. Install Kids Zone and provision **only that emulator** with `adb -s "$EMULATOR_SERIAL" shell dpm set-device-owner space.opsio.kidszone/.Owner`. Restart Kids Zone before starting a session. Never provision a personal phone for testing.
 
-Starting a managed session sets persistent Home and lock task. The app checks the current installation time when applying the allowlist. The session expires on reboot, leaving the parent gate available. Parent exit clears the Home preference and lock-task list. It does not remove device ownership. Discard the test AVD after testing. Production deprovisioning and recovery validation are still required.
+Starting a managed session sets persistent Home and lock task. The app checks the current installation time when applying the allowlist. The session expires on reboot, leaving the parent gate available. If Kids Zone crashes while it is on screen, Android unlocks the device and shows the normal launcher. Kids Zone comes back and locks it again, usually within ten seconds, until a parent ends the session. Parent exit clears the Home preference and lock-task list. It does not remove device ownership. Discard the test AVD after testing. Production deprovisioning and recovery validation are still required.
 
 ## Local export
 
