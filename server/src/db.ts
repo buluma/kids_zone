@@ -93,6 +93,10 @@ export const migrations = [
   CREATE INDEX events_profile ON events (device_id, profile_id, day);
   CREATE INDEX events_received ON events (received_at);
   `,
+  `
+  CREATE TABLE parent (id INTEGER PRIMARY KEY CHECK (id = 1), password_hash TEXT NOT NULL) STRICT;
+  CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
+  `,
 ];
 
 export function open(path: string): Database {

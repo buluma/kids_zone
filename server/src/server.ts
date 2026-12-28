@@ -1,15 +1,8 @@
 import { Invalid, parseBatch } from './batch.ts';
+import { logged, problem, type Options } from './http.ts';
 import type { Store } from './store.ts';
 
 const MOST_BYTES = 1024 * 1024;
-
-interface Options {
-  port: number;
-  hostname?: string;
-  log?: (line: string) => void;
-}
-
-const problem = (status: number, error: string) => Response.json({ error }, { status });
 
 async function body(request: Request): Promise<unknown> {
   try {
@@ -19,33 +12,9 @@ async function body(request: Request): Promise<unknown> {
   }
 }
 
-/** Leaves out the message, because it can quote what a device sent. */
-function trace(error: unknown): string {
-  if (!(error instanceof Error)) return 'Unknown error';
-  const frames = (error.stack ?? '').split('\n').filter(line => /^\s+at /.test(line));
-  return [error.name, ...frames].join('\n');
-}
-
 /** The routes a child's device can use. None of them returns anything a device sent. */
 export function serve(store: Store, { port, hostname = '127.0.0.1', log = console.log }: Options) {
-  function route(path: string, handle: (request: Request) => Response | Promise<Response>) {
-    return async (request: Request) => {
-      const start = performance.now();
-      let response: Response;
-      try {
-        response = await handle(request);
-      } catch (error) {
-        if (error instanceof Invalid) response = problem(400, error.message);
-        else {
-          log(trace(error));
-          response = problem(500, 'Something went wrong');
-        }
-      }
-      log(`${request.method} ${path} ${response.status} ${Math.round(performance.now() - start)}ms`);
-      return response;
-    };
-  }
-
+  const route = logged(log);
   return Bun.serve({
     port,
     hostname,

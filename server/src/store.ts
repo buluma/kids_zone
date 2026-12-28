@@ -8,7 +8,7 @@ const EVENT_LIFE = 400 * 24 * 3_600_000;
 const LETTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 /** Codes and tokens are long and random, so a plain hash is enough to keep them unreadable. */
-const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
+export const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const plain = (code: string) => code.toUpperCase().replace(/[^0-9A-Z]/g, '');
 
 export class Store {
@@ -230,6 +230,10 @@ export class Store {
   prune(): number {
     return this.db.query('DELETE FROM events WHERE received_at < $before').run({ before: this.now() - EVENT_LIFE })
       .changes;
+  }
+
+  time(): number {
+    return this.now();
   }
 
   healthy(): boolean {
