@@ -40,7 +40,10 @@ export class Parents {
     this.waiting++;
     const result = this.checking.then(async () => {
       const row = this.db.query('SELECT password_hash FROM parent').get() as { password_hash: string } | null;
-      if (row && password.length <= 200 && (await Bun.password.verify(password, row.password_hash))) return this.open();
+      if (row && password.length <= 200 && (await Bun.password.verify(password, row.password_hash))) {
+        const token = this.open(row.password_hash);
+        if (token) return token;
+      }
       await Bun.sleep(this.pause);
       return null;
     });
@@ -48,13 +51,17 @@ export class Parents {
     return result;
   }
 
-  private open(): string {
+  /** Null when the password changed while the old one was being checked. */
+  private open(password_hash: string): string | null {
     const token = randomBytes(32).toString('base64url');
     this.db.query('DELETE FROM sessions WHERE expires_at <= $now').run({ now: this.now() });
-    this.db
-      .query('INSERT INTO sessions (token_hash, expires_at) VALUES ($hash, $expires)')
-      .run({ hash: hash(token), expires: this.now() + SESSION_LIFE });
-    return token;
+    const { changes } = this.db
+      .query(
+        `INSERT INTO sessions (token_hash, expires_at)
+         SELECT $hash, $expires WHERE EXISTS (SELECT 1 FROM parent WHERE password_hash = $password_hash)`,
+      )
+      .run({ hash: hash(token), expires: this.now() + SESSION_LIFE, password_hash });
+    return changes > 0 ? token : null;
   }
 
   check(token: string | null | undefined): boolean {

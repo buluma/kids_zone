@@ -83,6 +83,15 @@ describe('access', () => {
     expect((await get('/', second)).status).toBe(303);
   });
 
+  test('is refused when the password changes while the old one is checked', async () => {
+    const password_hash = await Bun.password.hash('another long password');
+    const old = parents.login(password);
+    await Bun.sleep(1);
+    store.db.query('UPDATE parent SET password_hash = $password_hash').run({ password_hash });
+    expect(await old).toBeNull();
+    expect(store.db.query('SELECT * FROM sessions').all()).toEqual([]);
+  });
+
   test('cannot be changed from another website', async () => {
     const session = await login();
     const foreign = { 'sec-fetch-site': 'cross-site' };
