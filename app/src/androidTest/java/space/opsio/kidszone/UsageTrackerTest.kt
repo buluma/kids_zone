@@ -32,17 +32,22 @@ class UsageTrackerTest {
             zone.change { it.copy(pin = Secrets.hash("135790"),
                 session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + 300_000)) }
             home()
-            device.wait(Until.findObject(By.text("Clock")), 20000).click()
+            // Android counts from the launch, which can be seconds before the app is drawn.
+            val icon = device.wait(Until.findObject(By.text("Clock")), 20000)
+            val launched = SystemClock.elapsedRealtime()
+            icon.click()
             assertTrue(device.wait(Until.hasObject(By.pkg(clock)), 10000))
-            val opened = SystemClock.elapsedRealtime()
+            val drawn = SystemClock.elapsedRealtime()
             delay(20_000)
+            val shortest = SystemClock.elapsedRealtime() - drawn
             home()
             assertTrue(device.wait(Until.hasObject(By.text("Hello, Ada!")), 15000))
-            val shown = SystemClock.elapsedRealtime() - opened
+            val left = SystemClock.elapsedRealtime()
             delay(3_000)
             zone.change { it.copy(session = null) }
-            val used = withTimeout(15_000) { zone.usage.first { it.used(child.id).device > 0 && it.mark!!.at.elapsed > opened + shown } }.used(child.id)
-            assertEquals(shown.toDouble(), used.apps.getValue(clock).toDouble(), 4_000.0)
+            val used = withTimeout(15_000) { zone.usage.first { it.used(child.id).device > 0 && it.mark!!.at.elapsed > left } }.used(child.id)
+            val time = used.apps.getValue(clock)
+            assertTrue("$time not in $shortest..${left - launched}", time in shortest - 500..left - launched + 500)
             assertEquals(used.apps.getValue(clock).toDouble(), used.device.toDouble(), 2_000.0)
             assertEquals(0L, used.untracked)
         } finally {

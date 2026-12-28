@@ -7,7 +7,6 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings.Global
 import android.util.Log
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
@@ -80,8 +79,7 @@ suspend fun Zone.measure(child: Profile, session: Session) {
             val screen = live.mark!!.screen
             if (!screen.known) return@withContext unmeasured(child)
             val front = screen.takeIf { it.on }?.front?.substringBefore('/')
-            Spent(child.id, LocalDate.parse(live.day!!.date).dayOfWeek, live.used(child.id).amounts(child),
-                front?.takeIf { it.isNotEmpty() && it !in ignored })
+            live.spent(child).copy(front = front?.takeIf { it.isNotEmpty() && it !in ignored })
         }
     } catch (e: CancellationException) {
         throw e

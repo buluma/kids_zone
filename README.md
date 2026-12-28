@@ -23,6 +23,8 @@ A notice appears one minute before a time closes apps and again when it starts. 
 
 Daily limits set the minutes allowed for all screen time, a category or a single app on each weekday. The shortest limit applies. A day marked as having no limits still follows bedtime, other times and paused apps. Limits need usage access. Without it, apps with a limit stay closed. In managed mode an app closes when its time runs out. In supervised mode Kids Zone only stops it from being opened again.
 
+A parent can add extra time for today to any limit, from the child's card in parent controls or by tapping an app that ran out of time during a session. Both need the parent PIN. Extra time raises only the limits chosen, ends at midnight and does not change bedtime, other times or paused apps.
+
 Rules apply during a session.
 
 ## App time

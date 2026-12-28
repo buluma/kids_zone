@@ -112,6 +112,7 @@ class SessionTimer : Service() {
         private var open: Set<String>? = null
         private var warned: String? = null
         private var alarm = Long.MAX_VALUE
+        private var extra: Amounts? = null
 
         fun check(sessionLeft: Long, spent: Spent) {
             val now = ZonedDateTime.now()
@@ -139,6 +140,12 @@ class SessionTimer : Service() {
             // Android blocks a closed app from opening again but leaves it on screen if it is already there.
             if (managed && spent.front in child.apps && spent.front !in current) leaveApp()
             setClosingAlarm(child.nextClosing(now, spent)?.takeIf { it < sessionLeft })
+            if (spent.extra != extra) {
+                // Extra time makes the last warning out of date.
+                extra = spent.extra
+                warned = null
+                notices.cancel(4)
+            }
             val soon = now.plusMinutes(1)
             val ahead = spent.ahead(60_000, child)
             (current - child.open(soon, ahead)).shownFirst()?.let { reason(it, soon, ahead).warning(zone.owner.label(it)) }?.let {

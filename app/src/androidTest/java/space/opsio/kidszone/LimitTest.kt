@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LimitTest {
-    @Test fun aLimitedAppClosesWhenItsTimeRunsOut() = runBlocking {
+    @Test fun aLimitedAppClosesUntilAParentAddsTime() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val zone = instrumentation.targetContext.applicationContext as Zone
         check(zone.profiles().isEmpty() && zone.settings.first() == Settings()) { "Run on an empty test installation" }
@@ -32,7 +32,7 @@ class LimitTest {
             device.executeShellCommand("appops set ${zone.packageName} GET_USAGE_STATS ignore")
             zone.save(listOf(child))
             zone.change { it.copy(pin = Secrets.hash("135790"),
-                session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + 300_000)) }
+                session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + 1_800_000)) }
             home()
             assertTrue(device.wait(Until.hasObject(By.text("Ask a parent to check usage access")), 20000))
             assertEquals(1, device.findObjects(By.text("Ask a parent to check usage access")).size)
@@ -45,7 +45,26 @@ class LimitTest {
             home()
             assertTrue(device.wait(Until.hasObject(By.text("No time left today")), 15000))
             device.findObject(By.text("Clock")).click()
-            assertFalse(device.wait(Until.hasObject(By.pkg(clock)), 3000))
+            assertTrue(device.wait(Until.hasObject(By.text("Extra time for Ada")), 5000))
+            assertFalse(device.hasObject(By.pkg(clock)))
+
+            fun add(pin: String, result: String) {
+                device.findObject(By.clazz("android.widget.EditText")).text = pin
+                // The button is enabled only once the PIN has been drawn.
+                val button = By.clickable(true).enabled(true).hasDescendant(By.text("Add 15 min"))
+                device.wait(Until.findObject(button), 10000).click()
+                assertTrue(device.wait(Until.hasObject(By.text(result)), 60000))
+            }
+            add("111111", "Incorrect code. Try again.")
+            assertEquals(Amounts(), zone.usage.first().extra(child.id))
+            assertTrue(device.hasObject(By.text("Extra time for Ada")))
+            add("135790", "15 minutes added for today")
+            assertEquals(Amounts(apps = mapOf(clock to 15 * 60_000L)), zone.usage.first().extra(child.id))
+            assertTrue(device.wait(Until.hasObject(By.textEndsWith("min left")), 15000))
+            device.findObject(By.text("Clock")).click()
+            assertTrue(device.wait(Until.hasObject(By.pkg(clock)), 10000))
+            home()
+            assertTrue(device.wait(Until.hasObject(By.text("Calendar")), 15000))
             device.findObject(By.text("Calendar")).click()
             assertTrue(device.wait(Until.hasObject(By.pkg(calendar)), 10000))
         } finally {

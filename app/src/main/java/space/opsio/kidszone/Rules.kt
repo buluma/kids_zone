@@ -43,7 +43,13 @@ data class Amounts(
     val device: Long? = null,
     val categories: Map<String, Long> = emptyMap(),
     val apps: Map<String, Long> = emptyMap()
-)
+) {
+    operator fun plus(other: Amounts): Amounts {
+        fun Map<String, Long>.and(more: Map<String, Long>) = (keys + more.keys).associateWith { (this[it] ?: 0) + (more[it] ?: 0) }
+        return Amounts(if (device == null && other.device == null) null else (device ?: 0) + (other.device ?: 0),
+            categories.and(other.categories), apps.and(other.apps))
+    }
+}
 
 enum class Reason {
     ALLOWED, UNAPPROVED, BLOCKED, WINDOW, SESSION, USAGE_UNKNOWN, APP_BUDGET, CATEGORY_BUDGET, DEVICE_BUDGET
@@ -118,7 +124,7 @@ data class Rules(
         }
         if (sessionLeft != null && sessionLeft <= 0) return Decision(Reason.SESSION, 0)
 
-        val limits = if (day in unrestricted) Amounts() else budgets[day] ?: Amounts()
+        val limits = limits(day)
         val category = profile.groups[pkg].orEmpty()
         val spent = used ?: Amounts()
         val remaining = listOfNotNull(
@@ -133,6 +139,8 @@ data class Rules(
         val nextWindow = closed.mapNotNull { it.nextStart(now) }.minOrNull()
         return Decision(Reason.ALLOWED, listOfNotNull(shortest?.second, sessionLeft, nextWindow).minOrNull())
     }
+
+    fun limits(day: DayOfWeek) = if (day in unrestricted) Amounts() else budgets[day] ?: Amounts()
 
     private fun left(reason: Reason, limit: Long?, bonus: Long?, used: Long?) =
         limit?.let { reason to (it + (bonus ?: 0) - (used ?: 0)).coerceAtLeast(0) }
@@ -156,8 +164,9 @@ private fun Window.nextStart(now: ZonedDateTime) =
 /**
  * What a child used today. [day] picks the limits and can lag behind the clock while the day is held.
  * [used] is null when it could not be measured. [front] is the app on screen, or null for Kids Zone or unknown.
+ * [extra] is the extra time a parent gave today.
  */
-data class Spent(val child: String, val day: DayOfWeek, val used: Amounts?, val front: String?) {
+data class Spent(val child: String, val day: DayOfWeek, val used: Amounts?, val front: String?, val extra: Amounts = Amounts()) {
     /** The same day after [time] more of the app on screen. */
     fun ahead(time: Long, profile: Profile): Spent {
         if (used == null || front == null) return this
@@ -173,7 +182,7 @@ fun Used.amounts(profile: Profile) = Amounts(device, apps.entries
     .groupingBy { profile.groups.getValue(it.key) }.fold(0L) { sum, app -> sum + app.value }, apps)
 
 fun Profile.decide(pkg: String, installed: Long?, now: ZonedDateTime, spent: Spent, sessionLeft: Long? = null) =
-    rules.decide(this, Target.App(pkg, installed), now, sessionLeft, spent.used, day = spent.day)
+    rules.decide(this, Target.App(pkg, installed), now, sessionLeft, spent.used, spent.extra, spent.day)
 
 private fun Profile.decide(pkg: String, now: ZonedDateTime, spent: Spent) = decide(pkg, apps[pkg], now, spent)
 
@@ -199,4 +208,23 @@ fun Rules.copyLimits(day: DayOfWeek): Rules {
 fun Rules.without(pkg: String): Rules = budgets.entries.fold(copy(blocked = blocked - pkg,
     windows = windows.map { it.copy(apps = it.apps - pkg) })) { rules, (day, limits) ->
     rules.withLimits(day, limits.copy(apps = limits.apps - pkg))
+}
+
+/** One daily limit and the time left on it. [key] is the category or package. */
+data class Limit(val reason: Reason, val key: String, val left: Long)
+
+/** Today's limits, or only the ones that apply to [pkg]. Leaves out limits no approved app can use. */
+fun Profile.limitsToday(spent: Spent, pkg: String? = null): List<Limit> {
+    val limits = rules.limits(spent.day)
+    val packages = if (pkg == null) apps.keys else setOf(pkg)
+    fun limit(reason: Reason, key: String, amount: Long, find: (Amounts) -> Long?) =
+        Limit(reason, key, (amount + (find(spent.extra) ?: 0) - (spent.used?.let(find) ?: 0)).coerceAtLeast(0))
+    return listOfNotNull(limits.device?.let { limit(Reason.DEVICE_BUDGET, "", it, Amounts::device) }) +
+        categories(packages).mapNotNull { key -> limits.categories[key]?.let { limit(Reason.CATEGORY_BUDGET, key, it) { it.categories[key] } } } +
+        packages.mapNotNull { key -> limits.apps[key]?.let { limit(Reason.APP_BUDGET, key, it) { it.apps[key] } } }
+}
+
+fun List<Limit>.extra(time: Long): Amounts {
+    fun keys(reason: Reason) = filter { it.reason == reason }.associate { it.key to time }
+    return Amounts(time.takeIf { any { it.reason == Reason.DEVICE_BUDGET } }, keys(Reason.CATEGORY_BUDGET), keys(Reason.APP_BUDGET))
 }

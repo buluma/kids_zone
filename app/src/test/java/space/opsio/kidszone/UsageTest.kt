@@ -213,6 +213,41 @@ class UsageTest {
         assertEquals("2027-02-05", log.children["ada"]!!.keys.max())
     }
 
+    // Extra time
+
+    private val quarter = Amounts(device = 15 * minute, apps = mapOf("paint" to 15 * minute))
+
+    @Test fun extraTimeAddsUpForTodayOnly() {
+        val log = begin().give("ada", quarter).give("ada", Amounts(apps = mapOf("paint" to 5 * minute)))
+        assertEquals(Amounts(device = 15 * minute, apps = mapOf("paint" to 20 * minute)), log.extra("ada"))
+        assertEquals(Amounts(), log.extra("zuri"))
+        assertEquals(Amounts(), log.at(start.after(9 * hour)).extra("ada"))
+    }
+
+    @Test fun extraTimeStaysWithAHeldDay() {
+        val held = begin().at(start.copy(wall = start.wall + 24 * hour)).give("ada", quarter)
+        assertTrue(held.held)
+        assertEquals(quarter, held.extra("ada"))
+        assertEquals(setOf("2026-12-28"), held.extras.getValue("ada").keys)
+    }
+
+    @Test fun extraTimeCanBeTakenBack() {
+        val log = begin().give("ada", quarter)
+        assertEquals(begin(), log.takeBack("ada"))
+        assertEquals(emptyMap<String, Any>(), log.forget("ada").extras)
+    }
+
+    @Test fun oldExtraTimeIsDropped() {
+        val log = (0L until 40L).fold(UsageLog()) { log, day -> log.at(start.after(day * 24 * hour)).give("ada", quarter) }
+        assertEquals(31, log.extras.getValue("ada").size)
+    }
+
+    @Test fun logsSavedBeforeExtraTimeHaveNone() {
+        val saved = readUsage("""{"day":{"date":"2026-12-28","zone":"Africa/Nairobi"},"children":{"ada":{"2026-12-28":{"device":5}}}}""") { fail() }
+        assertEquals(Amounts(), saved.extra("ada"))
+        assertEquals(5L, saved.used("ada").device)
+    }
+
     // Measuring must never stop the session timer
 
     @Test fun damagedLogStartsAgain() {
