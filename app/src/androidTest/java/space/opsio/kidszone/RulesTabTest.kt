@@ -3,13 +3,12 @@ package space.opsio.kidszone
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiScrollable
-import androidx.test.uiautomator.UiSelector
-import androidx.test.uiautomator.Until
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -25,51 +24,29 @@ class RulesTabTest {
         val device = UiDevice.getInstance(instrumentation)
         val clock = "com.android.deskclock"
         val child = Profile(name = "Ada", apps = mapOf(clock to requireNotNull(zone.owner.stamp(clock))))
-        val page = UiScrollable(UiSelector().scrollable(true)).apply { setMaxSearchSwipes(12) }
-        fun tap(text: String) {
-            if (!device.wait(Until.hasObject(By.text(text)), 5000)) page.scrollTextIntoView(text)
-            requireNotNull(device.wait(Until.findObject(By.text(text)), 10000)) {
-                "No $text on screen. Found " + device.findObjects(By.textContains("")).mapNotNull { it.text }
-            }.click()
-            device.waitForIdle()
-        }
-        fun turnOn(label: String) {
-            if (!device.hasObject(By.text(label))) page.scrollTextIntoView(label)
-            val row = device.wait(Until.findObject(By.text(label)), 10000).visibleCenter
-            device.findObjects(By.checkable(true)).minBy { kotlin.math.abs(it.visibleCenter.y - row.y) }.click()
-            device.waitForIdle()
-        }
-        fun enterPin() {
-            page.scrollToEnd(12)
-            device.wait(Until.findObjects(By.clazz("android.widget.EditText")), 10000).last().text = "135790"
-            device.waitForIdle()
-        }
+        val screen = ScreenDriver(device)
         try {
             zone.save(listOf(child))
             zone.change { it.copy(pin = Secrets.hash("135790")) }
             zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            assertTrue(device.wait(Until.hasObject(By.text("Welcome back")), 15000))
-            device.findObject(By.clazz("android.widget.EditText")).text = "135790"
-            tap("Unlock")
-            assertTrue(device.wait(Until.hasObject(By.text("Parent controls")), 60000))
-            tap("Edit profile")
-            tap("Rules")
-            tap("Add bedtime")
-            turnOn("Allow Clock")
-            page.scrollTextIntoView("Clock • minutes")
-            tap("Clock • minutes")
-            device.executeShellCommand("input text 30")
-            device.waitForIdle()
-            if ("mInputShown=true" in device.executeShellCommand("dumpsys input_method")) device.pressBack()
-            device.waitForIdle()
-            tap("Use ${java.time.LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())}'s limits every day")
-            turnOn("Pause Clock")
-            enterPin()
-            tap("Save profile")
-            assertTrue(device.wait(Until.hasObject(By.text("Parent controls")), 60000))
-            val bedtime = Window("Bedtime", DayOfWeek.entries.toSet(), LocalTime.of(21, 0), LocalTime.of(7, 0), setOf(clock))
+            screen.await("Welcome back")
+            screen.enter("Parent PIN", "135790")
+            screen.press("Unlock")
+            screen.await("Parent controls")
+            screen.press("Edit profile")
+            screen.press("Rules")
+            screen.press("Add bedtime")
+            screen.toggle("Allow Clock")
+            screen.enter("Clock • minutes", "30")
+            screen.press("Use ${LocalDate.now().dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}'s limits every day")
+            screen.toggle("Pause Clock")
+            screen.enter("Confirm parent PIN", "135790")
+            screen.press("Save profile")
+            screen.await("Parent controls")
+            val saved = zone.profiles().single().rules
+            val bedtime = Window("Bedtime", DayOfWeek.entries.toSet(), LocalTime.of(21, 0), LocalTime.of(7, 0), setOf(clock), saved.windows.single().id)
             val limits = DayOfWeek.entries.associateWith { Amounts(apps = mapOf(clock to 30 * 60_000L)) }
-            assertEquals(Rules(blocked = setOf(clock), windows = listOf(bedtime), budgets = limits), zone.profiles().single().rules)
+            assertEquals(Rules(blocked = setOf(clock), windows = listOf(bedtime), budgets = limits), saved)
         } finally {
             zone.change { Settings() }
             zone.remove(child.id)
