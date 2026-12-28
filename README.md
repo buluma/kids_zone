@@ -8,6 +8,10 @@ Use JDK 17, Android SDK 36, Build Tools 35.0.0 and NDK 28.2.13676358. Set ANDROI
 
 For device tests use a disposable Android 15 AOSP emulator with Clock and Calendar and a clean Kids Zone installation. Select the exact emulator serial, install both debug APKs and use `adb -s "$EMULATOR_SERIAL" shell am instrument -w space.opsio.kidszone.test/androidx.test.runner.AndroidJUnitRunner`. The tests create temporary local profiles. Never run fixture tests against a family's data.
 
+## Family server
+
+`server/` holds an optional server that will collect what the app records. The app does not send anything yet. See [its README](server/README.md). `contract/` holds example messages that the tests of both sides read.
+
 ## Handover
 
 1. Create a parent PIN. Record the one-time recovery code off the device, then confirm. The PIN and code are saved only at confirmation, so leaving that screen keeps the earlier credentials. A PIN reset rotates that code. Three failures trigger a two-minute wait, counted separately for the parent PIN, the recovery code and each child PIN. The wait ignores clock changes and restarts after a reboot. Enabling strong biometrics allows every matching enrolled user to end sessions.
