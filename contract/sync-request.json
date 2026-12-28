@@ -13,8 +13,11 @@
     "android": "15",
     "app": "0.1.0",
     "managed": true,
+    "locked": true,
+    "home": true,
     "usageAccess": true,
-    "alerts": true
+    "alerts": true,
+    "heldDay": "2026-12-28"
   },
   "profiles": [
     {
@@ -339,6 +342,21 @@
       "data": {
         "type": "error",
         "trace": "java.io.IOException\n\tat space.opsio.kidszone.Example.run(Example.kt:1)"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000018",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471560000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1560000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "events.dropped",
+        "count": 3
       }
     },
     {

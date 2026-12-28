@@ -35,6 +35,7 @@ fun Parent(host: MainActivity) = with(host) {
     var start by remember { mutableStateOf<Profile?>(null) }
     var extra by remember { mutableStateOf<Profile?>(null) }
     var history by remember { mutableStateOf<Profile?>(null) }
+    var family by remember { mutableStateOf(false) }
     var minutes by remember { mutableIntStateOf(15) }
     var pin by remember { mutableStateOf("") }
     val prefs = state!!
@@ -49,6 +50,8 @@ fun Parent(host: MainActivity) = with(host) {
         ExtraTime(host, extra!!, today.spent(extra!!), null, null) { extra = null }
     } else if (history != null) {
         HistoryPanel(host, history!!) { history = null }
+    } else if (family) {
+        FamilyPanel(host) { family = false }
     } else if (start != null) {
         val profile = start!!
         Panel("Time for ${profile.name}") {
@@ -106,6 +109,7 @@ fun Parent(host: MainActivity) = with(host) {
             work { update { it.copy(hideNames = hide) } }
         }
         Action("Export or restore profiles") { page = "backup" }
+        Action("Family server") { family = true }
         Text("Device checks", style = MaterialTheme.typography.titleLarge)
         val notifications = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         Text("Timer alerts • " + if (notifications) "Allowed" else "Off")
@@ -117,7 +121,7 @@ fun Parent(host: MainActivity) = with(host) {
         val measuring = zone.usageAccess()
         Text("App time • " + if (measuring) "Measured during sessions" else "Off")
         if (!measuring) {
-            Text("Turn on usage access for Kids Zone to see how long each app is used. It stays on this device.")
+            Text("Turn on usage access for Kids Zone to see how long each app is used. It stays on this device unless you pair a family server.")
             TextButton({
                 try { startActivity(Intent(SystemSettings.ACTION_USAGE_ACCESS_SETTINGS)) }
                 catch (_: android.content.ActivityNotFoundException) { message = "Open Android Settings and search for usage access." }
@@ -134,7 +138,7 @@ fun Parent(host: MainActivity) = with(host) {
             TextButton({ zone.owner.enableHome(true); startActivity(Intent(SystemSettings.ACTION_HOME_SETTINGS)) }) { Text("Home settings") }
         }
         Text("Privacy & support", style = MaterialTheme.typography.titleLarge)
-        Text("Local storage only. Profiles share Android accounts and app data. No internet, accessibility or overlay access required. If locked out, use the recovery code stored off this device.")
+        Text("Everything stays on this device unless you pair a family server. Profiles share Android accounts and app data. No accessibility or overlay access required. If locked out, use the recovery code stored off this device.")
         Text("Android ${Build.VERSION.RELEASE} • ${apps.size} launchable apps • Lock task ${if (zone.owner.locked) "on" else "off"}")
     }
 }
