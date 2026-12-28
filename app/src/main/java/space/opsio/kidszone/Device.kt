@@ -13,6 +13,8 @@ import android.provider.MediaStore
 import android.telecom.TelecomManager
 import java.time.ZonedDateTime
 
+private const val DIAL_EMERGENCY = "android.intent.action.DIAL_EMERGENCY"
+
 class Owner : DeviceAdminReceiver()
 
 data class Installed(val pkg: String, val label: String, val stamp: Long, val icon: Drawable)
@@ -94,18 +96,23 @@ class Device(private val app: Zone) {
     }
 
     @Suppress("DEPRECATION")
+    private fun emergencyDialer(intent: Intent) = pm.queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY)
+        .firstOrNull { it.activityInfo.exported }?.activityInfo
+
+    /** The emergency dialer and the phone app. The call screen usually belongs to the phone app. */
+    fun phonePackages(): Set<String> {
+        val telecom = app.getSystemService(TelecomManager::class.java)
+        return setOfNotNull(emergencyDialer(Intent(DIAL_EMERGENCY))?.packageName,
+            telecom?.defaultDialerPackage, telecom?.systemDialerPackage)
+    }
+
     fun emergency(activity: Activity) {
-        val intent = Intent("android.intent.action.DIAL_EMERGENCY")
-        val dialer = pm.queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY)
-            .firstOrNull { it.activityInfo.exported }?.activityInfo
-            ?: throw android.content.ActivityNotFoundException()
+        val intent = Intent(DIAL_EMERGENCY)
+        val dialer = emergencyDialer(intent) ?: throw android.content.ActivityNotFoundException()
         intent.setClassName(dialer.packageName, dialer.name)
         val previous = if (dedicated && locked) policy.getLockTaskPackages(admin) else null
         if (previous != null) {
-            // The call screen usually belongs to the phone app, not to the emergency dialer.
-            val telecom = app.getSystemService(TelecomManager::class.java)
-            val phone = listOfNotNull(telecom?.defaultDialerPackage, telecom?.systemDialerPackage)
-            policy.setLockTaskPackages(admin, (setOf(app.packageName, dialer.packageName) + phone).toTypedArray())
+            policy.setLockTaskPackages(admin, (phonePackages() + app.packageName).toTypedArray())
         }
         try {
             activity.startActivity(intent)

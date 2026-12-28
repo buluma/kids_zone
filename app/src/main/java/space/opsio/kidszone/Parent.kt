@@ -36,6 +36,8 @@ fun Parent(host: MainActivity) = with(host) {
     var minutes by remember { mutableIntStateOf(15) }
     var pin by remember { mutableStateOf("") }
     val prefs = state!!
+    val log by zone.usage.collectAsState(UsageLog())
+    val today = remember(log) { log.at(zone.reading()) }
     val permissions = rememberLauncherForActivityResult(RequestPermission()) {
         message = if (it) "Timer alerts enabled." else "Notifications are off. Warnings appear in Kids Zone only."
     }
@@ -56,6 +58,10 @@ fun Parent(host: MainActivity) = with(host) {
         }
     } else Panel("Parent controls") {
         Text(if (zone.owner.dedicated) "Dedicated device • Managed mode" else "Shared device • Supervised only")
+        if (today.held) {
+            Text("The clock was changed, so today's app time is still counting towards ${today.day?.date}. Turn on automatic time, or confirm that the date is right.")
+            Action("The date is right", !busy) { work { zone.changeUsage { it.confirmDate(zone.reading()) } } }
+        }
         if (profiles.isEmpty()) Text("Create a child profile, then choose the apps they can open.")
         profiles.forEach { profile ->
             Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -63,6 +69,7 @@ fun Parent(host: MainActivity) = with(host) {
                     Text(profile.name, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                     val count = apps.count { profile.allows(it.pkg, it.stamp) }
                     Text(if (count == 1) "1 approved app" else "$count approved apps")
+                    UsageSummary(today.used(profile.id), apps)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Button({ start = profile }, enabled = count > 0) { Text("Start") }
                         TextButton({ edit = profile }) { Text("Edit profile") }
@@ -95,6 +102,15 @@ fun Parent(host: MainActivity) = with(host) {
             else startActivity(Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(SystemSettings.EXTRA_APP_PACKAGE, packageName))
         }) { Text("Enable timer alerts") }
+        val measuring = zone.usageAccess()
+        Text("App time • " + if (measuring) "Measured during sessions" else "Off")
+        if (!measuring) {
+            Text("Turn on usage access for Kids Zone to see how long each app is used. It stays on this device.")
+            TextButton({
+                try { startActivity(Intent(SystemSettings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                catch (_: android.content.ActivityNotFoundException) { message = "Open Android Settings and search for usage access." }
+            }) { Text("Usage access settings") }
+        }
         val role = getSystemService(RoleManager::class.java)
         Text("Home role • " + when {
             !role.isRoleAvailable(RoleManager.ROLE_HOME) -> "Unavailable"
@@ -109,6 +125,21 @@ fun Parent(host: MainActivity) = with(host) {
         Text("Local storage only. Profiles share Android accounts and app data. No internet, accessibility or overlay access required. If locked out, use the recovery code stored off this device.")
         Text("Android ${Build.VERSION.RELEASE} • ${apps.size} launchable apps • Lock task ${if (zone.owner.locked) "on" else "off"}")
     }
+}
+
+fun duration(time: Long) = when {
+    time < 60_000 -> "under 1 min"
+    time < 3_600_000 -> "${time / 60_000} min"
+    else -> "${time / 3_600_000} h ${time / 60_000 % 60} min"
+}
+
+@Composable
+private fun UsageSummary(used: Used, apps: List<Installed>) {
+    if (used.device > 0) Text("Today • ${duration(used.device)}")
+    used.apps.entries.sortedByDescending { it.value }.forEach { (pkg, time) ->
+        Text("${apps.find { it.pkg == pkg }?.label ?: pkg} • ${duration(time)}", fontSize = 14.sp)
+    }
+    if (used.untracked >= 60_000) Text("Not measured • ${duration(used.untracked)}", fontSize = 14.sp)
 }
 
 @Composable

@@ -1,0 +1,210 @@
+package space.opsio.kidszone
+
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.*
+import org.junit.Test
+
+class UsageTest {
+    private val own = "kidszone"
+    private val approved = setOf("paint", "maths")
+    private val second = 1_000L
+    private val minute = 60 * second
+    private val hour = 60 * minute
+
+    /** A device clock where [wall] and [elapsed] can be moved separately. */
+    private fun reading(day: Int, hour: Int, minute: Int = 0, elapsed: Long = 0, zone: String = "Africa/Nairobi",
+        boot: Int = 5, automatic: Boolean = false) = Reading(
+        LocalDateTime.of(2026, 12, day, hour, minute).atZone(ZoneId.of(zone)).toInstant().toEpochMilli(), zone, elapsed, boot, automatic)
+
+    private val start = reading(28, 16)
+    private fun Reading.after(time: Long) = copy(wall = wall + time, elapsed = elapsed + time)
+    private fun opened(time: Long, activity: String) = ScreenEvent(start.wall + time, ScreenEvent.Type.OPENED, activity)
+    private fun closed(time: Long, activity: String) = ScreenEvent(start.wall + time, ScreenEvent.Type.CLOSED, activity)
+    private fun screen(time: Long, on: Boolean) =
+        ScreenEvent(start.wall + time, if (on) ScreenEvent.Type.SCREEN_ON else ScreenEvent.Type.SCREEN_OFF, "")
+
+    private fun begin(child: String = "ada", at: Reading = start) = UsageLog().begin(child, deadline = hour, at)
+    private fun UsageLog.follow(events: List<ScreenEvent>?, until: Reading) = follow(events, until, setOf(own), approved)
+    private fun UsageLog.today(child: String = "ada") = used(child)
+
+    // Measuring
+
+    @Test fun countsEachAppWhileItIsOnScreen() {
+        val events = listOf(opened(10 * second, "paint/Main"), closed(40 * second, "paint/Main"), opened(40 * second, "$own/Main"),
+            closed(50 * second, "$own/Main"), opened(50 * second, "maths/Main"))
+        val used = begin().follow(events, start.after(minute)).today()
+        assertEquals(mapOf("paint" to 30 * second, "maths" to 10 * second), used.apps)
+        assertEquals(40 * second, used.device)
+        assertEquals(0L, used.untracked)
+    }
+
+    @Test fun lateCloseOfThePreviousAppIsIgnored() {
+        val events = listOf(opened(0, "paint/Main"), opened(20 * second, "maths/Main"), closed(21 * second, "paint/Main"))
+        val used = begin().follow(events, start.after(minute)).today()
+        assertEquals(mapOf("paint" to 20 * second, "maths" to 40 * second), used.apps)
+    }
+
+    @Test fun screenOffTimeIsNotCounted() {
+        val events = listOf(opened(0, "paint/Main"), screen(10 * second, false), screen(40 * second, true))
+        assertEquals(30 * second, begin().follow(events, start.after(minute)).today().apps["paint"])
+    }
+
+    @Test fun unapprovedAppsCountOnlyTowardsTheDevice() {
+        val used = begin().follow(listOf(opened(0, "browser/Main")), start.after(minute)).today()
+        assertEquals(emptyMap<String, Long>(), used.apps)
+        assertEquals(minute, used.device)
+    }
+
+    @Test fun checkpointsDoNotLoseOrRepeatTime() {
+        val events = listOf(opened(5 * second, "paint/Main"), closed(47 * second, "paint/Main"), opened(47 * second, "maths/Main"))
+        val once = begin().follow(events, start.after(minute))
+        val steps = (1L..12L).fold(begin()) { log, step -> log.follow(events, start.after(step * 5 * second)) }
+        assertEquals(once.today(), steps.today())
+        assertEquals(once, once.follow(events, start.after(minute)))
+        assertEquals(once, once.follow(events, start.after(30 * second)))
+    }
+
+    @Test fun restartContinuesFromTheSavedCheckpoint() {
+        val saved = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second))
+        val loaded = Json.decodeFromString<UsageLog>(Json.encodeToString(saved)).begin("ada", hour, start.after(40 * second))
+        val events = listOf(closed(30 * second, "paint/Main"), opened(30 * second, "$own/Main"))
+        assertEquals(30 * second, loaded.follow(events, start.after(minute)).today().apps["paint"])
+    }
+
+    @Test fun switchingChildrenKeepsTheirTimeApart() {
+        val ada = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second))
+        val zuri = ada.begin("zuri", hour, start.after(20 * second))
+            .follow(listOf(opened(20 * second, "maths/Main")), start.after(40 * second))
+        val back = zuri.begin("ada", hour, start.after(50 * second)).follow(emptyList(), start.after(minute))
+        assertEquals(mapOf("paint" to 10 * second), back.today("ada").apps)
+        assertEquals(mapOf("maths" to 20 * second), back.today("zuri").apps)
+    }
+
+    @Test fun missingEvidenceIsRecordedAsAGap() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second)).follow(null, start.after(40 * second))
+        assertEquals(10 * second, log.today().apps["paint"])
+        assertEquals(30 * second, log.today().untracked)
+    }
+
+    @Test fun clockChangeCountsRealTimeForTheOpenApp() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second))
+        val jumped = start.after(20 * second).let { it.copy(wall = it.wall + 5 * hour) }
+        assertEquals(20 * second, log.follow(emptyList(), jumped).today().apps["paint"])
+    }
+
+    @Test fun removingAChildRemovesTheirTime() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(minute)).forget("ada")
+        assertEquals(Used(), log.today())
+        assertNull(log.mark)
+    }
+
+    // The daily reset
+
+    private val evening = reading(28, 20)
+    private fun UsageLog.date() = day!!.date
+
+    @Test fun aNewDayStartsAtLocalMidnight() {
+        val log = UsageLog().at(evening)
+        assertEquals("2026-12-28", log.at(evening.after(4 * hour - 1)).date())
+        assertEquals("2026-12-29", log.at(evening.after(4 * hour)).date())
+    }
+
+    @Test fun usedTimeStartsAgainAndHistoryStays() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(minute))
+        val tomorrow = log.at(start.after(9 * hour))
+        assertEquals(Used(), tomorrow.today())
+        assertEquals(minute, tomorrow.children["ada"]!!["2026-12-28"]!!.device)
+    }
+
+    @Test fun movingTheClockForwardHoldsTheDay() {
+        val log = UsageLog().at(evening)
+        val jumped = log.at(evening.after(minute).let { it.copy(wall = it.wall + 5 * hour) })
+        assertTrue(jumped.held)
+        assertEquals("2026-12-28", jumped.date())
+        val later = jumped.at(jumped.clock!!.after(30 * hour))
+        assertTrue(later.held)
+        assertEquals("2026-12-28", later.date())
+    }
+
+    @Test fun automaticTimeOrAParentReleasesTheDay() {
+        val held = UsageLog().at(evening).at(evening.copy(wall = evening.wall + 5 * hour))
+        val automatic = held.at(held.clock!!.copy(automatic = true))
+        assertFalse(automatic.held)
+        assertEquals("2026-12-29", automatic.date())
+        val confirmed = held.confirmDate(held.clock!!)
+        assertFalse(confirmed.held)
+        assertEquals("2026-12-29", confirmed.date())
+        assertFalse(confirmed.at(confirmed.clock!!.after(minute)).held)
+    }
+
+    @Test fun automaticCorrectionsDoNotHoldTheDay() {
+        val log = UsageLog().at(evening.copy(automatic = true))
+        assertFalse(log.at(evening.copy(wall = evening.wall + 5 * hour, automatic = true)).held)
+    }
+
+    @Test fun movingTheClockBackKeepsUsedTime() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(minute))
+        val back = log.at(start.after(2 * minute).let { it.copy(wall = it.wall - 48 * hour) })
+        assertEquals("2026-12-28", back.date())
+        assertEquals(minute, back.today().device)
+    }
+
+    @Test fun rebootKeepsUsedTimeEvenIfTheClockReadsEarlier() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(minute))
+        val rebooted = log.at(reading(28, 17, elapsed = minute, boot = 6))
+        assertEquals(minute, rebooted.today().device)
+        assertFalse(rebooted.held)
+        assertEquals("2026-12-28", log.at(reading(27, 9, elapsed = minute, boot = 6)).date())
+        assertEquals("2026-12-29", log.at(reading(29, 9, elapsed = minute, boot = 6)).date())
+    }
+
+    @Test fun travellingEastDoesNotStartTheDayEarly() {
+        val log = UsageLog().at(evening)
+        val auckland = evening.copy(zone = "Pacific/Auckland")
+        assertEquals("2026-12-28", log.at(auckland).date())
+        assertEquals("2026-12-29", log.at(auckland.after(4 * hour)).date())
+    }
+
+    @Test fun travellingWestDoesNotRepeatADay() {
+        val log = UsageLog().at(evening).at(evening.copy(zone = "America/New_York"))
+        assertEquals("2026-12-28", log.at(evening.copy(zone = "America/New_York").after(5 * hour)).date())
+        assertEquals("2026-12-29", log.at(evening.copy(zone = "America/New_York").after(12 * hour)).date())
+    }
+
+    @Test fun oldDaysAreDropped() {
+        val log = (0L until 40L).fold(UsageLog()) { log, day ->
+            val now = start.after(day * 24 * hour)
+            log.begin("ada", now.elapsed + hour, now).follow(null, now.after(minute))
+        }
+        assertEquals(31, log.children["ada"]!!.size)
+        assertEquals("2027-02-05", log.children["ada"]!!.keys.max())
+    }
+
+    // Measuring must never stop the session timer
+
+    @Test fun damagedLogStartsAgain() {
+        var reported: Exception? = null
+        assertEquals(UsageLog(), readUsage("""{"day":""") { reported = it })
+        assertNotNull(reported)
+        assertEquals(UsageLog(), readUsage(null) { fail() })
+        val log = begin()
+        assertEquals(log, readUsage(Json.encodeToString(log)) { fail() })
+    }
+
+    @Test fun measuringFailuresAreReportedAndSkipped() = runBlocking {
+        val reported = mutableListOf<Exception>()
+        optional(reported::add) { throw SecurityException() }
+        assertTrue(reported.single() is SecurityException)
+    }
+
+    @Test fun cancellationStillStopsMeasuring() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking { optional({ fail() }) { throw CancellationException() } }
+        }
+    }
+}

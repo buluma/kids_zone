@@ -23,6 +23,12 @@ A notice appears one minute before a time closes apps and again when it starts. 
 
 Rules apply during a session. Daily limits are not available yet.
 
+## App time
+
+Turn on usage access for Kids Zone under Device checks. Android requires a parent to do this in Settings, including on managed devices. During a session Kids Zone then measures how long each approved app is on screen, and the time spent outside Kids Zone overall. Emergency calls do not count. Parent controls show today's totals for each child. Time without usage access is shown as not measured. In split screen only the app opened last counts.
+
+Measurements stay on the device for 31 days of use and are not exported. A day ends at local midnight. If someone changes the clock by hand, the day is held until automatic time is on or a parent confirms the date. Kids Zone cannot detect a change made before a restart.
+
 ## Managed emulator
 
 Use a fresh disposable AVD with no accounts. Verify the AVD name, emulator serial and absence of an existing owner. Install Kids Zone and provision **only that emulator** with `adb -s "$EMULATOR_SERIAL" shell dpm set-device-owner space.opsio.kidszone/.Owner`. Restart Kids Zone before starting a session. Never provision a personal phone for testing.

@@ -1,0 +1,146 @@
+package space.opsio.kidszone
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** The device clock at one moment. [automatic] means Android sets the time from the network. */
+@Serializable
+data class Reading(val wall: Long, val zone: String, val elapsed: Long, val boot: Int, val automatic: Boolean) {
+    val date get() = Instant.ofEpochMilli(wall).atZone(ZoneId.of(zone)).toLocalDate().toString()
+    fun earlier(time: Long) = copy(wall = wall - time, elapsed = elapsed - time)
+
+    /** How far the clock moved apart from real time since [other], when both are from the same boot. */
+    fun shiftSince(other: Reading) = if (boot != other.boot) 0 else abs((wall - other.wall) - (elapsed - other.elapsed))
+}
+
+data class ScreenEvent(val time: Long, val type: Type, val activity: String) {
+    enum class Type { OPENED, CLOSED, SCREEN_ON, SCREEN_OFF }
+}
+
+/**
+ * What Android last reported on screen. Only the last opened activity counts, so in split screen one of the
+ * two apps is missed. A crashed app needs no close event because something else opens in its place.
+ */
+@Serializable
+data class Screen(val on: Boolean = true, val front: String = "") {
+    fun after(event: ScreenEvent) = when (event.type) {
+        ScreenEvent.Type.OPENED -> copy(front = event.activity)
+        ScreenEvent.Type.CLOSED -> if (event.activity == front) copy(front = "") else this
+        ScreenEvent.Type.SCREEN_ON -> copy(on = true)
+        ScreenEvent.Type.SCREEN_OFF -> copy(on = false)
+    }
+}
+
+/** Milliseconds used in a day. [untracked] is session time Android gave no evidence for. */
+@Serializable
+data class Used(val apps: Map<String, Long> = emptyMap(), val device: Long = 0, val untracked: Long = 0) {
+    operator fun plus(other: Used) = Used(
+        (apps.keys + other.apps.keys).associateWith { (apps[it] ?: 0) + (other.apps[it] ?: 0) },
+        device + other.device, untracked + other.untracked)
+}
+
+@Serializable
+data class Day(val date: String, val zone: String) {
+    val end get() = LocalDate.parse(date).plusDays(1).atStartOfDay(ZoneId.of(zone)).toInstant().toEpochMilli()
+}
+
+/** Where measuring stopped, so a restarted process continues without losing or repeating time. */
+@Serializable
+data class Mark(val child: String, val deadline: Long, val at: Reading, val screen: Screen = Screen())
+
+private const val CLOCK_CHANGE = 60_000L
+private const val EVENT_SHIFT = 5_000L
+private const val DAYS_KEPT = 31
+
+@Serializable
+data class UsageLog(
+    val day: Day? = null,
+    val clock: Reading? = null,
+    val held: Boolean = false,
+    val mark: Mark? = null,
+    val children: Map<String, Map<String, Used>> = emptyMap()
+) {
+    fun used(child: String) = children[child]?.get(day?.date) ?: Used()
+
+    /**
+     * Moves to a new day at local midnight. A manual clock change holds the current day until Android sets the
+     * time or a parent confirms it. An earlier clock or another time zone never starts or repeats a day.
+     */
+    fun at(now: Reading): UsageLog {
+        val changed = clock != null && now.shiftSince(clock) > CLOCK_CHANGE
+        val hold = (held || changed) && !now.automatic
+        val next = Day(now.date, now.zone)
+        val current = if (day == null || !hold && now.wall >= day.end && next.date > day.date) next else day
+        return copy(day = current, clock = now, held = hold)
+    }
+
+    fun confirmDate(now: Reading) = copy(held = false, clock = now).at(now)
+
+    /** Starts measuring a child's session, or continues it after a restart. */
+    fun begin(child: String, deadline: Long, now: Reading): UsageLog {
+        val same = mark != null && mark.child == child && mark.deadline == deadline && mark.at.boot == now.boot
+        return at(now).copy(mark = if (same) mark else Mark(child, deadline, now))
+    }
+
+    /**
+     * Counts the time since the mark. [events] is null when Android would not report usage.
+     * [ignored] apps never count. Others count towards the device, and [approved] ones also on their own.
+     */
+    fun follow(events: List<ScreenEvent>?, until: Reading, ignored: Set<String>, approved: Set<String>): UsageLog {
+        if (mark == null || until.elapsed <= mark.at.elapsed) return this
+        val from = mark.at
+        var screen = mark.screen
+        var used = Used()
+        fun count(time: Long) {
+            val pkg = screen.front.substringBefore('/')
+            if (time <= 0 || !screen.on || pkg.isEmpty() || pkg in ignored) return
+            used += Used(if (pkg in approved) mapOf(pkg to time) else emptyMap(), time)
+        }
+        val span = until.elapsed - from.elapsed
+        if (events == null) used = Used(untracked = span)
+        // Event times follow the clock, so they cannot be placed when it changes.
+        else if (until.shiftSince(from) > EVENT_SHIFT) count(span)
+        else {
+            var last = from.wall
+            events.filter { it.time >= from.wall && it.time < until.wall }.sortedBy { it.time }.forEach {
+                count(it.time - last)
+                last = it.time
+                screen = screen.after(it)
+            }
+            count(until.wall - last)
+        }
+        return add(mark.child, used).at(until).copy(mark = mark.copy(at = until, screen = screen))
+    }
+
+    private fun add(child: String, used: Used): UsageLog {
+        if (day == null || used == Used()) return this
+        val days = children[child].orEmpty()
+        val updated = days + (day.date to (days[day.date] ?: Used()) + used)
+        val kept = updated.keys.sorted().takeLast(DAYS_KEPT)
+        return copy(children = children + (child to updated.filterKeys { it in kept }))
+    }
+
+    fun forget(child: String) = copy(children = children - child, mark = mark?.takeIf { it.child != child })
+}
+
+/** Starts a new log when the saved one is damaged, because parent controls and the session timer both read it. */
+fun readUsage(saved: String?, report: (Exception) -> Unit): UsageLog = try {
+    saved?.let { Json.decodeFromString<UsageLog>(it) } ?: UsageLog()
+} catch (e: IllegalArgumentException) {
+    report(e)
+    UsageLog()
+}
+
+/** Runs work the session can do without. A failure here must not stop the timer that enforces the rules. */
+suspend fun optional(report: (Exception) -> Unit, block: suspend () -> Unit) = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    report(e)
+}
