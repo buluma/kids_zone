@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.os.UserManager
 import android.provider.MediaStore
 import android.telecom.TelecomManager
 import java.time.ZonedDateTime
@@ -98,6 +99,9 @@ class Device(private val app: Zone) {
         }
         enableHome(true)
         policy.addPersistentPreferredActivity(admin, home, homeComponent)
+        // Weekly times follow the clock. Automatic time stays as the parent left it, because Kids Zone trusts the
+        // date once it is on, and turning it on here could make a clock that is already wrong look right.
+        policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_DATE_TIME)
         if (!locked) activity.startLockTask()
     }
 
@@ -107,6 +111,7 @@ class Device(private val app: Zone) {
         enableHome(false)
         policy.setLockTaskPackages(admin, emptyArray())
         policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+        policy.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_DATE_TIME)
     }
 
     @Suppress("DEPRECATION")
