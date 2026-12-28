@@ -146,7 +146,7 @@ private fun Credentials(host: MainActivity, mode: String) = with(host) {
         "recover" -> "Recover access"
         else -> "Change parent PIN"
     }) {
-        if (mode == "setup") Text("Choose a private PIN to manage apps and end child sessions. Everything stays on this device.")
+        if (mode == "setup") Text("Choose a private PIN to manage apps and end child sessions. Everything stays on this device unless you pair a family server later.")
         else Field(if (recovery) "One-time recovery code" else "Current PIN", previous, true, !recovery) { previous = it }
         Field("Parent PIN • 6–12 digits", pin, true, true) { pin = it }
         Field("Repeat PIN", confirm, true, true) { confirm = it }

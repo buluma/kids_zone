@@ -43,6 +43,7 @@ class EventsTest {
         assertEquals("Wrong parent PIN • Locked for two minutes", PinFailed(PARENT, true).text())
         assertEquals("Wrong child PIN", PinFailed("child", false).text())
         assertEquals("Clock changed by 5 h 0 min • Day held", ClockHeld(-18_000_000).text())
+        assertEquals("3 events were deleted before the family server got them", EventsDropped(3).text())
         assertEquals("Usage access off • Alerts on • Supervised", AccessChanged(false, true, false).text())
     }
 }

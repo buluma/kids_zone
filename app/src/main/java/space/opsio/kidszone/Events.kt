@@ -1,11 +1,15 @@
 package space.opsio.kidszone
 
 import android.app.ActivityManager
+import android.app.ActivityManager.RunningAppProcessInfo
 import android.app.ApplicationExitInfo
 import android.app.NotificationManager
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.util.UUID
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +78,10 @@ data object DeviceBooted : Happening
 @Serializable @SerialName("app.exited")
 data class AppExited(val reason: String) : Happening
 
+/** Events that waited too long for the family server, so a gap there can be explained. */
+@Serializable @SerialName("events.dropped")
+data class EventsDropped(val count: Int) : Happening
+
 @Serializable @SerialName("error")
 data class Failure(val trace: String) : Happening
 
@@ -114,6 +122,7 @@ fun Happening.describe(label: (String) -> String, name: (String) -> String): Str
     is ClockSettled -> if (automatic) "Automatic time is on again" else "Date confirmed by a parent"
     DeviceBooted -> "Device started"
     is AppExited -> "Kids Zone stopped • $reason"
+    is EventsDropped -> "$count events were deleted before the family server got them"
     is Failure -> "Something went wrong • ${trace.lineSequence().first().substringAfterLast('.')}"
 }
 
@@ -126,7 +135,9 @@ data class Event(
     val day: String,
     val at: String,
     val data: String,
-    @PrimaryKey(autoGenerate = true) val seq: Long = 0
+    @PrimaryKey(autoGenerate = true) val seq: Long = 0,
+    /** Whether the family server has it. */
+    @ColumnInfo(defaultValue = "0") val sent: Boolean = false
 ) {
     /** Null when another version of Kids Zone wrote something this one does not know. */
     fun what(): Happening? = try {
@@ -151,11 +162,29 @@ interface Events {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun add(events: List<Event>)
 
-    /** Counts days and not hours, so moving the clock forward does not empty the history. */
-    @Query("DELETE FROM Event WHERE day NOT IN (SELECT DISTINCT day FROM Event ORDER BY day DESC LIMIT 31)")
-    suspend fun prune()
+    /**
+     * Counts days and not hours, so moving the clock forward does not empty the history. While the device is
+     * [paired], events the server does not have yet stay longer.
+     */
+    @Query("DELETE FROM Event WHERE (sent OR NOT :paired) AND day NOT IN (SELECT DISTINCT day FROM Event ORDER BY day DESC LIMIT 31)")
+    suspend fun prune(paired: Boolean)
 
-    @Query("SELECT DISTINCT day FROM Event WHERE child = :child OR child IS NULL OR instr(data, :child) ORDER BY day DESC")
+    @Query("DELETE FROM Event WHERE day NOT IN (SELECT DISTINCT day FROM Event ORDER BY day DESC LIMIT 90)")
+    suspend fun pruneUnsent(): Int
+
+    @Query("SELECT * FROM Event WHERE NOT sent ORDER BY seq LIMIT :limit")
+    suspend fun unsent(limit: Int): List<Event>
+
+    @Query("SELECT count(*) FROM Event WHERE NOT sent")
+    suspend fun waiting(): Int
+
+    @Query("UPDATE Event SET sent = 1 WHERE seq IN (:events)")
+    suspend fun sent(events: List<Long>)
+
+    @Query("UPDATE Event SET sent = 0")
+    suspend fun unsendAll()
+
+    @Query("SELECT DISTINCT day FROM Event WHERE child = :child OR child IS NULL OR instr(data, :child) ORDER BY day DESC LIMIT 31")
     suspend fun days(child: String): List<String>
 
     /** Includes events of the whole device and sessions that moved from or to this child. */
@@ -169,14 +198,21 @@ interface Events {
     suspend fun forget(child: String)
 }
 
-@Database(entities = [Event::class], version = 1, exportSchema = false)
+@Database(entities = [Event::class], version = 2, exportSchema = false)
 abstract class History : RoomDatabase() {
     abstract fun events(): Events
 }
 
+fun openHistory(context: Context, name: String = "history") = Room.databaseBuilder(context, History::class.java, name)
+    .addMigrations(object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) = db.execSQL("ALTER TABLE Event ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
+    }).build()
+
 private suspend fun Zone.write(events: List<Event>) = withContext(Dispatchers.IO) {
     history.add(events)
-    history.prune()
+    history.prune(family.first().paired)
+    val dropped = history.pruneUnsent()
+    if (dropped > 0) note(null, EventsDropped(dropped))
 }
 
 /**
@@ -200,11 +236,14 @@ fun Zone.report(e: Exception) {
 }
 
 /** Records how a session ended. Only the first call for a session counts. */
-fun Zone.noteEnd(session: Session) = note(session.id, SessionEnded(when {
-    session.boot != boot() -> Ending.REBOOT
-    left(session) == 0L -> Ending.TIME
-    else -> Ending.PARENT
-}), "ended:${session.boot}:${session.deadline}")
+fun Zone.noteEnd(session: Session) {
+    note(session.id, SessionEnded(when {
+        session.boot != boot() -> Ending.REBOOT
+        left(session) == 0L -> Ending.TIME
+        else -> Ending.PARENT
+    }), "ended:${session.boot}:${session.deadline}")
+    syncSoon()
+}
 
 /** Moves finished uses from the usage log to the history. They stay in the log until the history has them. */
 suspend fun Zone.recordUses() {
@@ -236,7 +275,8 @@ fun Zone.noteStart() {
             settings.first().session?.takeIf { it.boot != now.boot }?.let(::noteEnd)
             val exits = getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 0)
             val log = usage.first()
-            write(exits.map {
+            // Syncing starts Kids Zone in the background, and Android stopping it there again means nothing.
+            write(exits.filter { it.importance < RunningAppProcessInfo.IMPORTANCE_CACHED || it.failed() }.map {
                 val ago = now.wall - it.timestamp
                 // Time since boot is unknown when Kids Zone stopped before the last restart.
                 val at = if (ago <= now.elapsed) now.earlier(ago) else Reading(it.timestamp, now.zone, 0, -1, now.automatic)
@@ -245,6 +285,9 @@ fun Zone.noteStart() {
         }
     }
 }
+
+private fun ApplicationExitInfo.failed() =
+    reason in listOf(ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR)
 
 private fun ApplicationExitInfo.cause() = when (reason) {
     ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE -> "It crashed"

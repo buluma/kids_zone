@@ -25,7 +25,7 @@ fun HistoryPanel(host: MainActivity, child: Profile, done: () -> Unit) = with(ho
     }
     LaunchedEffect(day) { optional(zone::report) { events = zone.history.on(day, child.id, SHOWN) } }
     Panel("History for ${child.name}") {
-        Text("Kept on this device for 31 days of use.")
+        Text("This device keeps 31 days of use.")
         days?.let { if (it.isEmpty()) Text("Nothing has happened yet.") else Choices(it, day) { chosen -> day = chosen } }
         val rows = remember(events) {
             events.mapNotNull { event -> event.what()?.let { event.reading().wall to it } }.sortedByDescending { it.first }

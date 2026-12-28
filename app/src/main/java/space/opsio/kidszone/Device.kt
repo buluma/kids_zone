@@ -38,13 +38,18 @@ class Device(private val app: Zone) {
     }
 
     @Suppress("DEPRECATION")
-    fun installed(): List<Installed> {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(intent, 0).distinctBy { it.activityInfo.packageName }.mapNotNull {
-            val pkg = it.activityInfo.packageName
-            if (pkg == app.packageName) return@mapNotNull null
-            Installed(pkg, it.loadLabel(pm).toString(), stamp(pkg) ?: return@mapNotNull null, it.loadIcon(pm))
-        }.sortedBy { it.label.lowercase() }
+    private fun launchable() = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        .distinctBy { it.activityInfo.packageName }.filter { it.activityInfo.packageName != app.packageName }
+
+    fun installed(): List<Installed> = launchable().mapNotNull {
+        val pkg = it.activityInfo.packageName
+        Installed(pkg, it.loadLabel(pm).toString(), stamp(pkg) ?: return@mapNotNull null, it.loadIcon(pm))
+    }.sortedBy { it.label.lowercase() }
+
+    /** The same apps for the family server, without loading icons. */
+    fun names(): List<AppName> = launchable().mapNotNull {
+        val pkg = it.activityInfo.packageName
+        AppName(pkg, it.loadLabel(pm).toString().ifBlank { pkg }.take(200), stamp(pkg) ?: return@mapNotNull null)
     }
 
     fun label(pkg: String) = try {

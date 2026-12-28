@@ -50,13 +50,31 @@ private val Context.usageStore by preferencesDataStore("usage", ReplaceFileCorru
     Log.e(TAG, diagnostics(it))
     emptyPreferences()
 })
+val Context.familyStore by preferencesDataStore("family", ReplaceFileCorruptionHandler {
+    Log.e(TAG, diagnostics(it))
+    emptyPreferences()
+})
 private val key = stringPreferencesKey("settings")
 private val usageKey = stringPreferencesKey("log")
+val familyKey = stringPreferencesKey("family")
 private val photoName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+fun readFamily(saved: String?): Family = try {
+    saved?.let { Json.decodeFromString<Family>(it) } ?: Family()
+} catch (e: IllegalArgumentException) {
+    Log.e(TAG, diagnostics(e))
+    Family()
+}
 
 class Zone : Application() {
     private val db by lazy { Room.databaseBuilder(this, Profiles::class.java, "profiles").build().children() }
-    val history by lazy { Room.databaseBuilder(this, History::class.java, "history").build().events() }
+    val history by lazy { openHistory(this).events() }
+
+    /** Kept apart from settings for the same reason as usage. */
+    val family by lazy { familyStore.data.map { readFamily(it[familyKey]) } }
+    val syncing = kotlinx.coroutines.sync.Mutex()
+    /** Replaced in tests, which have no server. */
+    @Volatile var send: (url: String, token: String?, body: String) -> Answer = ::post
     val notes = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile var access: AccessChanged? = null
     val settings by lazy { preferences.data.map { it[key]?.let { value -> Json.decodeFromString<Settings>(value) } ?: Settings() } }

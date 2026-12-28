@@ -31,7 +31,7 @@ class HistoryTest {
             history.add(events)
             history.add(events)
             assertEquals(1, history.on(days.last(), "ada", 10).size)
-            history.prune()
+            history.prune(paired = false)
             assertEquals(days.takeLast(31).reversed(), history.days("ada"))
             history.add(listOf(event("zuri", SessionSwitched("ada", "zuri"), "switch", zone.reading(), days.last()),
                 event(null, DeviceBooted, "boot", zone.reading(), days.last())))
