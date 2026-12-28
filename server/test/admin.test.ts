@@ -43,6 +43,21 @@ test('asks before deleting a child', () => {
   store.db.close();
 });
 
+test('a name cannot send commands to the terminal', () => {
+  const store = new Store(open(join(folder, 'test.db')));
+  const profiles = [{ ...request.profiles[0]!, name: 'Ada\x1b[2J\x07\u202e\nBob' }];
+  store.sync(
+    store.pair(store.createCode('Tablet'))!.device,
+    parseBatch({ ...request, profiles, days: [], events: [] }),
+  );
+  const id = String(store.children()[0]!.id);
+  store.db.close();
+  for (const text of [admin('children').out, admin('delete-child', id).err]) {
+    expect(text).toContain('Ada');
+    expect(text.trimEnd()).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+  }
+});
+
 test('explains wrong commands and ids', () => {
   expect(admin()).toMatchObject({ code: 1, err: expect.stringContaining('pair NAME') });
   expect(admin('pair').code).toBe(1);

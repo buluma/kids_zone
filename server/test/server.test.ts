@@ -84,12 +84,10 @@ describe('pairing', () => {
     expect(count('devices')).toBe(1);
   });
 
-  test('too many wrong codes stop pairing for ten minutes', async () => {
+  test('wrong codes from someone else do not stop a right one', async () => {
     const code = store.createCode('Tablet');
-    for (let i = 0; i < 10; i++) expect((await post('/v1/pair', { code: 'AAAAA-AAAAA' })).status).toBe(401);
-    expect((await post('/v1/pair', { code })).status).toBe(429);
-    now += 10 * minute;
-    expect((await post('/v1/pair', { code: store.createCode('Tablet') })).status).toBe(200);
+    for (let i = 0; i < 30; i++) expect((await post('/v1/pair', { code: 'AAAAA-AAAAA' })).status).toBe(401);
+    expect((await post('/v1/pair', { code })).status).toBe(200);
   });
 });
 
@@ -101,6 +99,25 @@ describe('who can sync', () => {
     expect(store.revoke(device)).toBe(true);
     expect((await post('/v1/sync', batch(), token)).status).toBe(401);
     expect(count('events')).toBe(0);
+  });
+
+  test('a device revoked while it sends a batch is refused', async () => {
+    const { device, token } = await pair();
+    const text = JSON.stringify(batch());
+    const slow = new ReadableStream({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode(text.slice(0, 100)));
+        await Bun.sleep(50);
+        store.revoke(device);
+        controller.enqueue(new TextEncoder().encode(text.slice(100)));
+        controller.close();
+      },
+    });
+    const headers = { authorization: `Bearer ${token}` };
+    const response = await fetch(new URL('/v1/sync', server.url), { method: 'POST', headers, body: slow });
+    expect(response.status).toBe(401);
+    expect(count('events')).toBe(0);
+    expect(rows('SELECT seen_at FROM devices')).toEqual([{ seen_at: null }]);
   });
 
   test('a device cannot change what another device sent', async () => {

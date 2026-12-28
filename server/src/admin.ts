@@ -20,6 +20,8 @@ function id(value: string | undefined): number {
   return Number(value);
 }
 
+/** Names can come from a device, so they must not reach the terminal as commands. */
+const shown = (name: string | null, missing: string) => name?.replace(/[\p{Cc}\p{Cf}]/gu, '\uFFFD') ?? missing;
 const when = (time: number | null) => (time === null ? 'never' : new Date(time).toLocaleString('sv'));
 
 const [command, ...args] = process.argv.slice(2);
@@ -32,7 +34,7 @@ const commands: Record<string, (store: Store) => void> = {
   devices: store => {
     for (const device of store.devices()) {
       const state = device.revoked_at === null ? '' : ` • revoked ${when(device.revoked_at)}`;
-      console.log(`${device.id}  ${device.name} • last sync ${when(device.seen_at)}${state}`);
+      console.log(`${device.id}  ${shown(device.name, '')} • last sync ${when(device.seen_at)}${state}`);
     }
   },
   revoke: store => {
@@ -42,7 +44,7 @@ const commands: Record<string, (store: Store) => void> = {
   children: store => {
     for (const child of store.children()) {
       console.log(
-        `${child.id}  ${child.name ?? 'Unnamed'} • ${child.profiles} profile${child.profiles === 1 ? '' : 's'}`,
+        `${child.id}  ${shown(child.name, 'Unnamed')} • ${child.profiles} profile${child.profiles === 1 ? '' : 's'}`,
       );
     }
   },
@@ -55,7 +57,7 @@ const commands: Record<string, (store: Store) => void> = {
     if (!child) fail('No such child.');
     if (args[1] !== '--yes') {
       fail(
-        `This deletes everything recorded about ${child.name ?? 'this child'}. Delete the profile on the device or ` +
+        `This deletes everything recorded about ${shown(child.name, 'this child')}. Delete the profile on the device or ` +
           'revoke the device first, or it will send the profile again. Add --yes to continue.',
       );
     }

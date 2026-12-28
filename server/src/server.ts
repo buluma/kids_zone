@@ -2,8 +2,6 @@ import { Invalid, parseBatch } from './batch.ts';
 import type { Store } from './store.ts';
 
 const MOST_BYTES = 1024 * 1024;
-const WRONG_CODES = 10;
-const WRONG_CODE_WAIT = 10 * 60_000;
 
 interface Options {
   port: number;
@@ -30,9 +28,6 @@ function trace(error: unknown): string {
 
 /** The routes a child's device can use. None of them returns anything a device sent. */
 export function serve(store: Store, { port, hostname = '127.0.0.1', log = console.log }: Options) {
-  // Shared by every address, because the server only sees the proxy's.
-  let wrongCodes: number[] = [];
-
   function route(path: string, handle: (request: Request) => Response | Promise<Response>) {
     return async (request: Request) => {
       const start = performance.now();
@@ -65,13 +60,9 @@ export function serve(store: Store, { port, hostname = '127.0.0.1', log = consol
           const input = await body(request);
           const code = (input as { code?: unknown } | null)?.code;
           if (typeof code !== 'string') throw new Invalid('code must be text');
-          const now = store.time();
-          wrongCodes = wrongCodes.filter(time => time > now - WRONG_CODE_WAIT);
-          if (wrongCodes.length >= WRONG_CODES) return problem(429, 'Too many wrong codes. Wait ten minutes.');
+          // No limit on wrong codes. They cannot be guessed in ten minutes, and a limit would let anyone block pairing.
           const paired = store.pair(code);
-          if (paired) return Response.json(paired);
-          wrongCodes.push(now);
-          return problem(401, 'This code is wrong or no longer valid.');
+          return paired ? Response.json(paired) : problem(401, 'This code is wrong or no longer valid.');
         }),
       },
       '/v1/sync': {
@@ -80,7 +71,7 @@ export function serve(store: Store, { port, hostname = '127.0.0.1', log = consol
           const device = token ? store.authenticate(token) : null;
           if (device === null) return problem(401, 'Pair this device again.');
           const batch = parseBatch(await body(request));
-          store.sync(device, batch);
+          if (!store.sync(device, batch)) return problem(401, 'Pair this device again.');
           return Response.json({ stored: batch.events.length });
         }),
       },

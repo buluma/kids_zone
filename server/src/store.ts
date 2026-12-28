@@ -73,19 +73,19 @@ export class Store {
 
   /**
    * Stores a batch whole or not at all. Everything belongs to [device], so a device can never reach another's data.
-   * An older batch can still bring events, but not replace newer profiles, apps or totals.
+   * An older batch can still bring events, but not replace newer profiles, apps or totals. False when it is revoked.
    */
-  sync(device: number, batch: Batch) {
-    this.db
+  sync(device: number, batch: Batch): boolean {
+    return this.db
       .transaction(() => {
         const now = this.now();
-        const { last_batch: last } = this.db
-          .query('SELECT last_batch FROM devices WHERE id = $device')
-          .get({ device }) as {
-          last_batch: number;
-        };
+        // Checked again here because a device can be revoked while its batch is still arriving.
+        const row = this.db
+          .query('SELECT last_batch FROM devices WHERE id = $device AND revoked_at IS NULL')
+          .get({ device }) as { last_batch: number } | null;
+        if (!row) return false;
         this.db.query('UPDATE devices SET seen_at = $now WHERE id = $device').run({ now, device });
-        if (batch.batch > last) {
+        if (batch.batch > row.last_batch) {
           this.db
             .query('UPDATE devices SET last_batch = $batch, info = $info WHERE id = $device')
             .run({ batch: batch.batch, info: JSON.stringify(batch.device), device });
@@ -94,6 +94,7 @@ export class Store {
           this.saveDays(device, batch.days, now);
         }
         this.saveEvents(device, batch.events, now);
+        return true;
       })
       .immediate();
   }
@@ -237,9 +238,5 @@ export class Store {
     } catch {
       return false;
     }
-  }
-
-  time() {
-    return this.now();
   }
 }

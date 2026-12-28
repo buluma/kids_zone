@@ -38,7 +38,7 @@ Before deleting a child, delete the profile on the device or revoke the device. 
 
 | Route | Access | Purpose |
 |---|---|---|
-| `POST /v1/pair` | One-time code | Get a device token. Ten wrong codes stop pairing for ten minutes |
+| `POST /v1/pair` | One-time code | Get a device token |
 | `POST /v1/sync` | Device token | Store one batch |
 | `GET /health` | Open | Whether the database answers |
 
