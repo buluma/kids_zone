@@ -72,11 +72,10 @@ class MainActivity : ComponentActivity() {
             val settings = zone.settings.first()
             val children = zone.profiles()
             val current = settings.session
-            if (settings.managed && zone.owner.dedicated) {
-                val active = children.find { it.id == current?.id }?.takeIf { current != null && zone.left(current) > 0 }
-                if (active != null) zone.measure(active, current!!)
-                zone.owner.enter(this@MainActivity, active)
-            }
+            val active = children.find { it.id == current?.id }?.takeIf { current != null && zone.left(current) > 0 }
+            // Until the day is measured it is not trusted, which would briefly close apps on a special date.
+            if (active != null) zone.measure(active, current!!)
+            if (settings.managed && zone.owner.dedicated) zone.owner.enter(this@MainActivity, active)
             // A managed device needs the timer after time is up too, because it keeps the device locked.
             if (current != null && (zone.left(current) > 0 || settings.managed && zone.owner.dedicated)) startTimer()
             profiles = children
