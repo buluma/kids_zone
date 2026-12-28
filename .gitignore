@@ -10,3 +10,4 @@ local.properties
 *.aab
 *.iml
 .DS_Store
+plans/

@@ -1,6 +1,6 @@
 # Disposable enforcement test
 
-Use only for [Milestone 0](../plans/milestone-0-results.md). Do not ship either APK. Both packages are test-only. Neither declares internet access or a boot receiver. The cover is intentionally temporary and dismissible. These apps provide no child protection.
+Use only for Milestone 0. Do not ship either APK. Both packages are test-only. Neither declares internet access or a boot receiver. The cover is intentionally temporary and dismissible. These apps provide no child protection.
 
 ## Build
 

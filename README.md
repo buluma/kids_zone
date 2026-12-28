@@ -1,6 +1,6 @@
 # Kids Zone
 
-Offline family Android launcher. This is a Milestone 1 development build. Keep a parent present until the [managed release checks](plans/implementation-plan.md) pass on dedicated hardware.
+Offline family Android launcher. This is a Milestone 1 development build. Keep a parent present until the managed release checks pass on dedicated hardware.
 
 ## Build and checks
 
