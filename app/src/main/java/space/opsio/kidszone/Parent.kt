@@ -34,6 +34,7 @@ fun Parent(host: MainActivity) = with(host) {
     var edit by remember { mutableStateOf<Profile?>(null) }
     var start by remember { mutableStateOf<Profile?>(null) }
     var extra by remember { mutableStateOf<Profile?>(null) }
+    var history by remember { mutableStateOf<Profile?>(null) }
     var minutes by remember { mutableIntStateOf(15) }
     var pin by remember { mutableStateOf("") }
     val prefs = state!!
@@ -46,6 +47,8 @@ fun Parent(host: MainActivity) = with(host) {
         Editor(host, edit!!) { edit = null }
     } else if (extra != null) {
         ExtraTime(host, extra!!, today.spent(extra!!), null, null) { extra = null }
+    } else if (history != null) {
+        HistoryPanel(host, history!!) { history = null }
     } else if (start != null) {
         val profile = start!!
         Panel("Time for ${profile.name}") {
@@ -82,6 +85,7 @@ fun Parent(host: MainActivity) = with(host) {
                         TextButton({ edit = profile }) { Text("Edit profile") }
                         if (profile.limitsToday(spent).isNotEmpty()) TextButton({ extra = profile }) { Text("Extra time") }
                     }
+                    TextButton({ history = profile }) { Text("History") }
                 }
             }
         }

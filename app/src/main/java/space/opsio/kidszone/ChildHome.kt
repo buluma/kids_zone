@@ -57,6 +57,7 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                         UsageTracker(zone, session, child).finish()
                         val next = session.copy(id = other.id)
                         update { it.copy(session = next) }
+                        zone.note(other.id, SessionSwitched(child.id, other.id))
                         zone.beginUsage(next)
                         zone.measure(other, next)
                         if (prefs.managed) zone.owner.restrict(other)
@@ -110,6 +111,8 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                     Surface(onClick = {
                         val intent = packageManager.getLaunchIntentForPackage(item.pkg)
                         val decision = decide(item.pkg, zone.owner.stamp(item.pkg), ZonedDateTime.now())
+                        if (!decision.allowed) zone.note(child.id, AppRefused(item.pkg, decision.reason, decision.window),
+                            zone.eachMinute("refused:${child.id}:${item.pkg}:${decision.reason}"))
                         if (decision.reason in listOf(Reason.APP_BUDGET, Reason.CATEGORY_BUDGET, Reason.DEVICE_BUDGET)) {
                             message = ""
                             finished = item.pkg

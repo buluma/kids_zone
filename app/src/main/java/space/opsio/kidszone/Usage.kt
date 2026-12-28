@@ -15,7 +15,9 @@ data class Reading(val wall: Long, val zone: String, val elapsed: Long, val boot
     fun earlier(time: Long) = copy(wall = wall - time, elapsed = elapsed - time)
 
     /** How far the clock moved apart from real time since [other], when both are from the same boot. */
-    fun shiftSince(other: Reading) = if (boot != other.boot) 0 else abs((wall - other.wall) - (elapsed - other.elapsed))
+    fun shiftSince(other: Reading) = abs(movedSince(other))
+
+    fun movedSince(other: Reading) = if (boot != other.boot) 0 else (wall - other.wall) - (elapsed - other.elapsed)
 }
 
 data class ScreenEvent(val time: Long, val type: Type, val activity: String) {
@@ -50,15 +52,23 @@ data class Day(val date: String, val zone: String) {
     val end get() = LocalDate.parse(date).plusDays(1).atStartOfDay(ZoneId.of(zone)).toInstant().toEpochMilli()
 }
 
+/** One use of an app. [time] leaves out short moments away from it and always adds up to the day's total. */
+@Serializable
+data class Stretch(val child: String, val day: String, val pkg: String, val approved: Boolean, val start: Reading,
+    val time: Long = 0, val away: Long = 0)
+
 /** Where measuring stopped, so a restarted process continues without losing or repeating time. */
 @Serializable
-data class Mark(val child: String, val deadline: Long, val at: Reading, val screen: Screen = Screen()) {
+data class Mark(val child: String, val deadline: Long, val at: Reading, val screen: Screen = Screen(), val open: Stretch? = null) {
     fun measures(session: Session) = child == session.id && deadline == session.deadline && at.boot == session.boot
 }
 
 private const val CLOCK_CHANGE = 60_000L
 private const val EVENT_SHIFT = 5_000L
 private const val DAYS_KEPT = 31
+// Moving between two screens of one app leaves a short moment without either.
+private const val SAME_USE = 1_000L
+private const val USES_KEPT = 500
 
 @Serializable
 data class UsageLog(
@@ -67,7 +77,9 @@ data class UsageLog(
     val held: Boolean = false,
     val mark: Mark? = null,
     val children: Map<String, Map<String, Used>> = emptyMap(),
-    val extras: Map<String, Map<String, Amounts>> = emptyMap()
+    val extras: Map<String, Map<String, Amounts>> = emptyMap(),
+    /** Uses that ended and still have to be written to the history. */
+    val finished: List<Stretch> = emptyList()
 ) {
     fun used(child: String) = children[child]?.get(day?.date) ?: Used()
     fun extra(child: String) = extras[child]?.get(day?.date) ?: Amounts()
@@ -101,13 +113,21 @@ data class UsageLog(
         return copy(day = current, clock = now, held = hold)
     }
 
+    /** The day for something that happened at [time]. Never after the current day, so a clock moved forward adds no days. */
+    fun dayOf(time: Reading, now: Reading) = minOf(time.date, at(now).day!!.date)
+
     fun confirmDate(now: Reading) = copy(held = false, clock = now).at(now)
 
     /** Starts measuring a child's session with [screen] showing, or continues it after a restart. */
     fun begin(child: String, deadline: Long, now: Reading, screen: Screen = Screen()): UsageLog {
         val same = mark != null && mark.child == child && mark.deadline == deadline && mark.at.boot == now.boot
-        return at(now).copy(mark = if (same) mark else Mark(child, deadline, now, screen))
+        return if (same) at(now) else close().at(now).copy(mark = Mark(child, deadline, now, screen))
     }
+
+    /** Ends the open use, because the session stopped or moved to another child. */
+    fun close() = if (mark?.open == null) this else copy(mark = mark.copy(open = null), finished = finished.with(mark.open))
+
+    private fun List<Stretch>.with(more: Stretch) = (this + more.copy(away = 0)).takeLast(USES_KEPT)
 
     /**
      * Counts the time since the mark. [events] is null when Android would not report usage.
@@ -118,31 +138,51 @@ data class UsageLog(
         val from = mark.at
         var screen = mark.screen
         var used = Used()
-        fun count(time: Long) {
+        var open = mark.open
+        var finished = finished
+        fun end() {
+            open?.let { finished = finished.with(it) }
+            open = null
+        }
+        fun away(time: Long) {
+            open = open?.let { it.copy(away = it.away + time) }
+            if ((open?.away ?: 0) > SAME_USE) end()
+        }
+        fun count(time: Long, since: Long) {
             if (!screen.known) {
                 used += Used(untracked = time.coerceAtLeast(0))
+                away(time.coerceAtLeast(0))
                 return
             }
+            if (time <= 0) return
             val pkg = screen.front.substringBefore('/')
-            if (time <= 0 || !screen.on || pkg.isEmpty() || pkg in ignored) return
+            if (!screen.on || pkg.isEmpty() || pkg in ignored) return away(time)
             used += Used(if (pkg in approved) mapOf(pkg to time) else emptyMap(), time)
+            val date = day?.date.orEmpty()
+            if (open?.pkg != pkg || open?.day != date) end()
+            val current = open ?: Stretch(mark.child, date, pkg, pkg in approved, from.earlier(-since))
+            open = current.copy(time = current.time + time, away = 0)
         }
         val span = until.elapsed - from.elapsed
-        if (events == null) used = Used(untracked = span)
+        if (events == null) {
+            used = Used(untracked = span)
+            away(span)
+        }
         // Event times follow the clock, so they cannot be placed when it changes.
         else if (until.shiftSince(from) > EVENT_SHIFT) {
-            count(span)
+            count(span, 0)
             screen = Screen(known = false)
         } else {
             var last = from.wall
             events.filter { it.time >= from.wall && it.time < until.wall }.sortedBy { it.time }.forEach {
-                count(it.time - last)
+                count(it.time - last, last - from.wall)
                 last = it.time
                 screen = screen.after(it)
             }
-            count(until.wall - last)
+            count(until.wall - last, last - from.wall)
         }
-        return add(mark.child, used).at(until).copy(mark = mark.copy(at = until, screen = screen))
+        return add(mark.child, used).at(until)
+            .copy(mark = mark.copy(at = until, screen = screen, open = open), finished = finished)
     }
 
     /** Settles an unknown screen when Kids Zone itself is showing. */
@@ -160,7 +200,8 @@ data class UsageLog(
         return filterKeys { it in kept }
     }
 
-    fun forget(child: String) = copy(children = children - child, extras = extras - child, mark = mark?.takeIf { it.child != child })
+    fun forget(child: String) = copy(children = children - child, extras = extras - child, mark = mark?.takeIf { it.child != child },
+        finished = finished.filter { it.child != child })
 }
 
 /** Starts a new log when the saved one is damaged, because parent controls and the session timer both read it. */

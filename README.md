@@ -35,6 +35,12 @@ Turn on usage access for Kids Zone under Device checks. Android requires a paren
 
 Measurements stay on the device for 31 days of use and are not exported. A day ends at local midnight. If someone changes the clock by hand, the day is held until automatic time is on or a parent confirms the date. Kids Zone cannot detect a change made before a restart.
 
+## History
+
+Each child's card in parent controls has a History. It shows sessions, each use of an app, apps a child tried to open while they were closed, apps closed by the rules, extra time, wrong PINs, emergency dialer use, permission and clock changes, restarts and errors. It never holds a PIN, a code, screen content or call details. App use needs usage access and is recorded during sessions only.
+
+The history stays on the device for 31 days of use and is not exported. Deleting a profile deletes its history. A failure to write the history never delays a rule, the lock or a parent exit.
+
 ## Managed emulator
 
 Use a fresh disposable AVD with no accounts. Verify the AVD name, emulator serial and absence of an existing owner. Install Kids Zone and provision **only that emulator** with `adb -s "$EMULATOR_SERIAL" shell dpm set-device-owner space.opsio.kidszone/.Owner`. Restart Kids Zone before starting a session. Never provision a personal phone for testing.

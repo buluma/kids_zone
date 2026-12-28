@@ -11,8 +11,10 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import java.io.IOException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -54,6 +56,9 @@ private val photoName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 class Zone : Application() {
     private val db by lazy { Room.databaseBuilder(this, Profiles::class.java, "profiles").build().children() }
+    val history by lazy { Room.databaseBuilder(this, History::class.java, "history").build().events() }
+    val notes = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile var access: AccessChanged? = null
     val settings by lazy { preferences.data.map { it[key]?.let { value -> Json.decodeFromString<Settings>(value) } ?: Settings() } }
     private fun usageLog(saved: String?) = readUsage(saved) { Log.e(TAG, diagnostics(it)) }
     val usage by lazy {
@@ -71,10 +76,22 @@ class Zone : Application() {
     /** Whether Kids Zone itself is on screen. Known without usage access. */
     @Volatile var atHome = false
 
+    override fun onCreate() {
+        super.onCreate()
+        noteStart()
+    }
+
     suspend fun changeUsage(update: (UsageLog) -> UsageLog) {
+        var before = UsageLog()
+        var after = before
         usageStore.edit { store ->
-            store[usageKey] = Json.encodeToString(update(usageLog(store[usageKey])))
+            before = usageLog(store[usageKey])
+            after = update(before)
+            store[usageKey] = Json.encodeToString(after)
         }
+        val now = after.clock ?: return
+        if (after.held && !before.held) note(null, ClockHeld(before.clock?.let(now::movedSince) ?: 0), at = now)
+        if (before.held && !after.held) note(null, ClockSettled(now.automatic), at = now)
     }
 
     suspend fun change(update: (Settings) -> Settings): Settings {
@@ -91,6 +108,7 @@ class Zone : Application() {
         db.remove(id)
         change { it.withAttempts(id, Attempts()) }
         changeUsage { it.forget(id) }
+        history.forget(id)
     }
     fun boot() = Global.getInt(contentResolver, Global.BOOT_COUNT, -1)
     fun left(session: Session) = session.remaining(boot(), SystemClock.elapsedRealtime())
@@ -117,10 +135,12 @@ class Zone : Application() {
     suspend fun verify(input: String, expected: String, credential: String): Boolean = verification.withLock {
         if (expected.isEmpty() || !allowed(settings.first().attempts(credential))) return@withLock false
         val success = Secrets.matches(input, expected)
-        change {
+        val changed = change {
             it.withAttempts(credential, if (success) Attempts()
                 else it.attempts(credential).fail(boot(), SystemClock.elapsedRealtime()))
         }
+        if (!success) note(credential.takeIf { it != PARENT && it != RECOVERY } ?: changed.session?.id,
+            PinFailed(if (credential == PARENT || credential == RECOVERY) credential else "child", !allowed(changed.attempts(credential))))
         success
     }
 }

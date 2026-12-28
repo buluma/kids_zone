@@ -119,6 +119,7 @@ fun Launcher(host: MainActivity) = with(host) {
                     TextButton(onClick = {
                         try {
                             zone.owner.emergency(host)
+                            zone.note(settings?.session?.id, EmergencyOpened)
                         } catch (_: android.content.ActivityNotFoundException) {
                             message = "Emergency dialer unavailable on this device."
                         } catch (_: SecurityException) { message = "Emergency dialer blocked by device policy." }
@@ -212,6 +213,7 @@ suspend fun MainActivity.begin(child: Profile, minutes: Int) {
     val managed = zone.owner.dedicated
     update { it.copy(session = session, managed = managed) }
     page = "locked"
+    zone.note(child.id, SessionStarted(minutes, managed))
     zone.beginUsage(session)
     zone.measure(child, session)
     if (managed) devicePolicy { zone.owner.enter(this, child) }
