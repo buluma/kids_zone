@@ -102,6 +102,8 @@ class Device(private val app: Zone) {
         // Weekly times follow the clock. Automatic time stays as the parent left it, because Kids Zone trusts the
         // date once it is on, and turning it on here could make a clock that is already wrong look right.
         policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_DATE_TIME)
+        // Safe mode starts without Kids Zone. Only sessions block it, so a parent can still use it to rescue the device.
+        policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
         if (!locked) activity.startLockTask()
     }
 
@@ -112,6 +114,7 @@ class Device(private val app: Zone) {
         policy.setLockTaskPackages(admin, emptyArray())
         policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
         policy.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_DATE_TIME)
+        policy.clearUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
     }
 
     @Suppress("DEPRECATION")
