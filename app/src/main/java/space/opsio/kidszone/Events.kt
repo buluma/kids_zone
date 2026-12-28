@@ -235,11 +235,12 @@ fun Zone.noteStart() {
         optional({ Log.e(TAG, diagnostics(it)) }) {
             settings.first().session?.takeIf { it.boot != now.boot }?.let(::noteEnd)
             val exits = getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 0)
+            val log = usage.first()
             write(exits.map {
                 val ago = now.wall - it.timestamp
                 // Time since boot is unknown when Kids Zone stopped before the last restart.
                 val at = if (ago <= now.elapsed) now.earlier(ago) else Reading(it.timestamp, now.zone, 0, -1, now.automatic)
-                event(null, AppExited(it.cause()), "exited:${it.timestamp}:${it.pid}", at, at.date)
+                event(null, AppExited(it.cause()), "exited:${it.timestamp}:${it.pid}", at, log.dayOf(at, now))
             })
         }
     }

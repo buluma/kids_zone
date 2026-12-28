@@ -110,6 +110,9 @@ data class UsageLog(
         return copy(day = current, clock = now, held = hold)
     }
 
+    /** The day for something that happened at [time]. Never after the current day, so a clock moved forward adds no days. */
+    fun dayOf(time: Reading, now: Reading) = minOf(time.date, at(now).day!!.date)
+
     fun confirmDate(now: Reading) = copy(held = false, clock = now).at(now)
 
     /** Starts measuring a child's session with [screen] showing, or continues it after a restart. */

@@ -223,6 +223,15 @@ class UsageTest {
         assertEquals("2026-12-28", later.date())
     }
 
+    @Test fun pastEventsNeverLandAfterTheHeldDay() {
+        val log = UsageLog().at(evening)
+        val jumped = evening.after(minute).let { it.copy(wall = it.wall + 72 * hour) }
+        assertEquals("2026-12-28", log.dayOf(jumped, jumped))
+        assertEquals("2026-12-27", log.dayOf(evening.copy(wall = evening.wall - 24 * hour), evening.after(minute)))
+        val tomorrow = evening.after(5 * hour)
+        assertEquals("2026-12-29", log.dayOf(tomorrow, tomorrow))
+    }
+
     @Test fun automaticTimeOrAParentReleasesTheDay() {
         val held = UsageLog().at(evening).at(evening.copy(wall = evening.wall + 5 * hour))
         val automatic = held.at(held.clock!!.copy(automatic = true))
