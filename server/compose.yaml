@@ -1,0 +1,32 @@
+# Plain HTTP, so something has to add HTTPS. The devices' port is on this computer's loopback only, for example for
+# `tailscale serve`. The reports' port is published nowhere, and only a proxy on the same Docker network reaches it.
+name: kids-zone
+services:
+  server:
+    build: .
+    image: kids-zone-server:local
+    container_name: kids-zone
+    restart: unless-stopped
+    # Owns the files in DATA_DIR.
+    user: ${OWNER:-1000:1000}
+    environment:
+      # Decides what counts as today in the reports.
+      TZ: ${TZ:?Set TZ, for example to Africa/Nairobi}
+    volumes:
+      - ${DATA_DIR:?Set DATA_DIR to a folder for the database}:/data
+    ports:
+      - 127.0.0.1:${DEVICES_PORT:-8790}:8790
+    networks: [proxy]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    logging:
+      options:
+        max-size: 10m
+        max-file: '3'
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?Set PROXY_NETWORK to the network of the proxy}

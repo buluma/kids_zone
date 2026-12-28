@@ -19,7 +19,33 @@ bun run start
 | `TZ` | The computer's | Time zone that decides what counts as today |
 | `KIDSZONE_DB` | `data/kidszone.db` | SQLite database, created with access for this user only |
 
-The server speaks plain HTTP. Put it behind a proxy that adds HTTPS before any device uses it. Devices and reports have separate ports, so the proxy can offer the devices' port on the home network and keep the reports elsewhere. Neither port answers the other's routes.
+The server speaks plain HTTP. Put it behind a proxy that adds HTTPS before any device uses it. Devices and reports have separate ports, so each can be offered to different people. Neither port answers the other's routes.
+
+### With Docker
+
+`compose.yaml` builds an image from this folder. It offers the devices' port on this computer's loopback address and publishes the reports' port nowhere, so only a proxy on the same Docker network can reach the reports. Put these in `.env` next to it:
+
+| Variable | Meaning |
+|---|---|
+| `TZ` | Time zone, such as `Africa/Nairobi` |
+| `DATA_DIR` | Folder for the database. It has to exist and belong to `OWNER` |
+| `OWNER` | User and group that own the database, `1000:1000` by default |
+| `PROXY_NETWORK` | Existing Docker network of the proxy |
+| `DEVICES_PORT` | Loopback port for the devices, `8790` by default |
+
+```sh
+docker compose up --detach --build --wait
+docker compose exec server bun src/admin.ts password
+docker compose exec server bun src/admin.ts pair Living room tablet
+```
+
+Point an HTTPS name at `kids-zone:8791` in the proxy for the reports. For the devices, add HTTPS in front of `127.0.0.1:8790` with a certificate Android trusts. With Tailscale that is `tailscale serve --bg --https=8444 8790`, and the address to enter in Kids Zone is the computer's `ts.net` name with `:8444`.
+
+A child's device on a Tailscale network can reach whatever the network's policy allows, which is everything by default. Give it a tag and allow that tag this one port only.
+
+To update, pull and run the first command again. To go back, check out the earlier version and do the same. A database from a newer version is refused, so restore the copy from before the update if the update changed the database.
+
+Back up with `sqlite3 kidszone.db ".backup copy.db"`. Copying the file alone can miss recent changes while the server runs.
 
 ## Manage
 
