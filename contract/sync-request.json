@@ -1,0 +1,378 @@
+{
+  "version": 1,
+  "batch": 1,
+  "sentAt": {
+    "wall": 1798472460000,
+    "zone": "Africa/Nairobi",
+    "elapsed": 2460000,
+    "boot": 412,
+    "automatic": true
+  },
+  "device": {
+    "model": "Example",
+    "android": "15",
+    "app": "0.1.0",
+    "managed": true,
+    "usageAccess": true,
+    "alerts": true
+  },
+  "profiles": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Ada",
+      "apps": {
+        "com.android.deskclock": 1798460000000
+      },
+      "groups": {
+        "com.android.deskclock": "Tools"
+      },
+      "rules": {
+        "windows": [
+          {
+            "name": "Bedtime",
+            "days": [
+              "MONDAY"
+            ],
+            "start": "20:00",
+            "end": "07:00",
+            "id": "44444444-4444-4444-8444-444444444444"
+          }
+        ],
+        "budgets": {
+          "MONDAY": {
+            "device": 3600000,
+            "apps": {
+              "com.android.deskclock": 1800000
+            }
+          }
+        },
+        "dates": [
+          {
+            "name": "Holiday",
+            "first": "2027-01-01",
+            "last": "2027-01-01",
+            "unrestricted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "name": "Zuri"
+    }
+  ],
+  "apps": [
+    {
+      "pkg": "com.android.deskclock",
+      "label": "Clock",
+      "stamp": 1798460000000
+    },
+    {
+      "pkg": "com.android.calendar",
+      "label": "Calendar",
+      "stamp": 1798460000000
+    }
+  ],
+  "days": [
+    {
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "date": "2026-12-28",
+      "apps": {
+        "com.android.deskclock": 300000
+      },
+      "device": 360000,
+      "untracked": 15000,
+      "extra": {
+        "apps": {
+          "com.android.deskclock": 900000
+        }
+      }
+    },
+    {
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "date": "2026-12-27",
+      "device": 1200000
+    }
+  ],
+  "events": [
+    {
+      "id": "booted:412",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798470000000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 0,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "device.booted"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000002",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798470060000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 60000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "access.changed",
+        "usage": true,
+        "alerts": true,
+        "managed": true
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000003",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798470600000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 600000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "session.started",
+        "minutes": 30,
+        "managed": true
+      }
+    },
+    {
+      "id": "used:412:660000:11111111-1111-4111-8111-111111111111:com.android.deskclock",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798470660000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 660000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "app.used",
+        "pkg": "com.android.deskclock",
+        "time": 300000,
+        "approved": true
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000005",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471020000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1020000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "app.refused",
+        "pkg": "com.android.calendar",
+        "reason": "WINDOW",
+        "window": "Bedtime"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000006",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471080000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1080000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "app.closed",
+        "apps": [
+          "com.android.deskclock"
+        ],
+        "reason": "APP_BUDGET"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000007",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471140000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1140000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "extra.given",
+        "extra": {
+          "apps": {
+            "com.android.deskclock": 900000
+          }
+        },
+        "duringSession": true
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000008",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471200000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1200000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "extra.removed"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000009",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471260000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1260000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "pin.failed",
+        "credential": "parent",
+        "locked": false
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000010",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471320000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1320000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "emergency.opened"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000011",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471380000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1380000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "lock.restored"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000012",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471380000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1380000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "app.exited",
+        "reason": "It crashed"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000013",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471440000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1440000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "clock.held",
+        "shift": 86400000
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000014",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471500000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1500000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "clock.settled",
+        "automatic": true
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000015",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471560000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1560000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "error",
+        "trace": "java.io.IOException\n\tat space.opsio.kidszone.Example.run(Example.kt:1)"
+      }
+    },
+    {
+      "id": "33333333-3333-4333-8333-000000000016",
+      "profile": "22222222-2222-4222-8222-222222222222",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798471620000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 1620000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "session.switched",
+        "from": "11111111-1111-4111-8111-111111111111",
+        "to": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    {
+      "id": "ended:412:2400000",
+      "profile": "11111111-1111-4111-8111-111111111111",
+      "day": "2026-12-28",
+      "at": {
+        "wall": 1798472400000,
+        "zone": "Africa/Nairobi",
+        "elapsed": 2400000,
+        "boot": 412,
+        "automatic": true
+      },
+      "data": {
+        "type": "session.ended",
+        "how": "TIME"
+      }
+    }
+  ]
+}
