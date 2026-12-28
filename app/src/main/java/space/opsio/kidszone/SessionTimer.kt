@@ -37,23 +37,31 @@ class SessionTimer : Service() {
                 }
                 if (zone.left(session) > 0) setAlarms(session)
                 notices.cancel(3)
-                val rules = zone.profiles().find { it.id == session.id }?.let { RuleWatch(it, state.managed) }
+                val child = zone.profiles().find { it.id == session.id }
+                val rules = child?.let { RuleWatch(it, state.managed) }
+                val usage = child?.let { UsageTracker(zone, session, it) }
                 var warned = false
                 var lastMinutes = 0L
-                while (true) {
-                    val left = zone.left(session)
-                    if (left <= 0) break
-                    val minutes = (left + 59_999) / 60_000
-                    if (minutes != lastMinutes) {
-                        notices.notify(1, notice("timer", "$minutes min remaining"))
-                        lastMinutes = minutes
+                try {
+                    usage?.start()
+                    while (true) {
+                        val left = zone.left(session)
+                        if (left <= 0) break
+                        val minutes = (left + 59_999) / 60_000
+                        if (minutes != lastMinutes) {
+                            notices.notify(1, notice("timer", "$minutes min remaining"))
+                            lastMinutes = minutes
+                        }
+                        if (left <= 60_000 && !warned) {
+                            notices.notify(2, notice("warning", "One minute left"))
+                            warned = true
+                        }
+                        rules?.check(left)
+                        usage?.check()
+                        delay(minOf(left, 1000L))
                     }
-                    if (left <= 60_000 && !warned) {
-                        notices.notify(2, notice("warning", "One minute left"))
-                        warned = true
-                    }
-                    rules?.check(left)
-                    delay(minOf(left, 1000L))
+                } finally {
+                    usage?.finish()
                 }
                 cancelAlarms(this@SessionTimer)
                 // An emergency dialer must stay available across the deadline.

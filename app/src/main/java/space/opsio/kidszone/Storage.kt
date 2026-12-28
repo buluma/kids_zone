@@ -38,13 +38,24 @@ abstract class Profiles : RoomDatabase() {
 }
 
 private val Context.preferences by preferencesDataStore("parent")
+// Kept apart from settings because every settings change restarts the session timer.
+private val Context.usageStore by preferencesDataStore("usage")
 private val key = stringPreferencesKey("settings")
+private val usageKey = stringPreferencesKey("log")
 private val photoName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 class Zone : Application() {
     private val db by lazy { Room.databaseBuilder(this, Profiles::class.java, "profiles").build().children() }
     val settings by lazy { preferences.data.map { it[key]?.let { value -> Json.decodeFromString<Settings>(value) } ?: Settings() } }
+    val usage by lazy { usageStore.data.map { it[usageKey]?.let { value -> Json.decodeFromString<UsageLog>(value) } ?: UsageLog() } }
     val owner by lazy { Device(this) }
+
+    suspend fun changeUsage(update: (UsageLog) -> UsageLog) {
+        usageStore.edit { store ->
+            val previous = store[usageKey]?.let { Json.decodeFromString<UsageLog>(it) } ?: UsageLog()
+            store[usageKey] = Json.encodeToString(update(previous))
+        }
+    }
 
     suspend fun change(update: (Settings) -> Settings): Settings {
         val result = preferences.edit { store ->
@@ -59,6 +70,7 @@ class Zone : Application() {
     suspend fun remove(id: String) {
         db.remove(id)
         change { it.withAttempts(id, Attempts()) }
+        changeUsage { it.forget(id) }
     }
     fun boot() = Global.getInt(contentResolver, Global.BOOT_COUNT, -1)
     fun left(session: Session) = session.remaining(boot(), SystemClock.elapsedRealtime())
