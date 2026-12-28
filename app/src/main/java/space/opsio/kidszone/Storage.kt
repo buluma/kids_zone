@@ -68,6 +68,9 @@ class Zone : Application() {
     /** Today's use for the child in session. Kept in memory and refreshed while the session runs. */
     val spent = kotlinx.coroutines.flow.MutableStateFlow<Spent?>(null)
 
+    /** Whether Kids Zone itself is on screen. Known without usage access. */
+    @Volatile var atHome = false
+
     suspend fun changeUsage(update: (UsageLog) -> UsageLog) {
         usageStore.edit { store ->
             store[usageKey] = Json.encodeToString(update(usageLog(store[usageKey])))

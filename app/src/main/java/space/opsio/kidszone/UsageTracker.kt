@@ -51,8 +51,16 @@ fun Zone.spentBy(child: Profile) = spent.value?.takeIf { it.child == child.id } 
 /** Apps whose time never counts for this child. */
 private fun Zone.ignored(child: Profile) = owner.phonePackages() - child.apps.keys + packageName
 
-suspend fun Zone.beginUsage(session: Session) = optional({ Log.e(TAG, diagnostics(it)) }) {
-    changeUsage { it.begin(session.id, session.deadline, reading()) }
+/** Starts measuring while Kids Zone itself is on screen. */
+suspend fun Zone.beginUsage(session: Session, screen: Screen = Screen()) = optional({ Log.e(TAG, diagnostics(it)) }) {
+    changeUsage { it.begin(session.id, session.deadline, reading(), screen) }
+}
+
+/** What is on screen now, from recent events. Unknown when nothing opened in that time. */
+private suspend fun Zone.currentScreen() = withContext(Dispatchers.IO) {
+    if (atHome) return@withContext Screen()
+    val now = System.currentTimeMillis()
+    screenEvents(now - 2 * 3_600_000, now + 1).orEmpty().fold(Screen(known = false), Screen::after)
 }
 
 /**
@@ -68,8 +76,10 @@ suspend fun Zone.measure(child: Profile, session: Session) {
             val events = log.mark?.takeIf { it.measures(session) }?.let { screenEvents(it.at.wall, now.wall) }
             if (events == null) return@withContext unmeasured(child)
             val ignored = ignored(child)
-            val live = log.follow(events, now, ignored, child.apps.keys)
-            val front = live.mark!!.screen.takeIf { it.on }?.front?.substringBefore('/')
+            val live = log.follow(events, now, ignored, child.apps.keys).let { if (atHome) it.atHome() else it }
+            val screen = live.mark!!.screen
+            if (!screen.known) return@withContext unmeasured(child)
+            val front = screen.takeIf { it.on }?.front?.substringBefore('/')
             Spent(child.id, LocalDate.parse(live.day!!.date).dayOfWeek, live.used(child.id).amounts(child),
                 front?.takeIf { it.isNotEmpty() && it !in ignored })
         }
@@ -87,7 +97,10 @@ class UsageTracker(private val zone: Zone, private val session: Session, private
 
     private suspend fun attempt(block: suspend () -> Unit) = optional({ Log.e(TAG, diagnostics(it)) }, block)
 
-    suspend fun start() = zone.beginUsage(session)
+    /** A missing checkpoint can mean the session is already running with any app on screen. */
+    suspend fun start() = attempt {
+        if (zone.usage.first().mark?.measures(session) != true) zone.beginUsage(session, zone.currentScreen())
+    }
 
     /** Leaves out the last seconds because Android can report events late. The next check counts them. */
     suspend fun check() {
@@ -95,7 +108,7 @@ class UsageTracker(private val zone: Zone, private val session: Session, private
         if (elapsed < next) return
         next = elapsed + 15_000
         attempt {
-            if (zone.usage.first().mark?.measures(session) != true) start()
+            start()
             save(zone.reading().earlier(5_000))
         }
     }
@@ -109,6 +122,8 @@ class UsageTracker(private val zone: Zone, private val session: Session, private
         if (until.elapsed <= mark.at.elapsed) return@withContext
         val events = zone.screenEvents(mark.at.wall, until.wall)
         val ignored = zone.ignored(child)
-        zone.changeUsage { it.follow(events, until, ignored, child.apps.keys) }
+        zone.changeUsage { log ->
+            log.follow(events, until, ignored, child.apps.keys).let { if (zone.atHome) it.atHome() else it }
+        }
     }
 }

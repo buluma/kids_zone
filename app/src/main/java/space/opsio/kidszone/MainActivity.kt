@@ -59,8 +59,14 @@ class MainActivity : ComponentActivity() {
         outState.putString("file", file?.toString())
     }
 
+    override fun onPause() {
+        super.onPause()
+        zone.atHome = false
+    }
+
     override fun onResume() {
         super.onResume()
+        zone.atHome = true
         refresh?.cancel()
         refresh = lifecycleScope.launch {
             val settings = zone.settings.first()
