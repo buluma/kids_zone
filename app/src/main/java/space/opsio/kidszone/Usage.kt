@@ -25,11 +25,12 @@ data class ScreenEvent(val time: Long, val type: Type, val activity: String) {
 /**
  * What Android last reported on screen. Only the last opened activity counts, so in split screen one of the
  * two apps is missed. A crashed app needs no close event because something else opens in its place.
+ * When [known] is false, evidence was lost and [front] means nothing until the next app opens.
  */
 @Serializable
-data class Screen(val on: Boolean = true, val front: String = "") {
+data class Screen(val on: Boolean = true, val front: String = "", val known: Boolean = true) {
     fun after(event: ScreenEvent) = when (event.type) {
-        ScreenEvent.Type.OPENED -> copy(front = event.activity)
+        ScreenEvent.Type.OPENED -> copy(front = event.activity, known = true)
         ScreenEvent.Type.CLOSED -> if (event.activity == front) copy(front = "") else this
         ScreenEvent.Type.SCREEN_ON -> copy(on = true)
         ScreenEvent.Type.SCREEN_OFF -> copy(on = false)
@@ -51,7 +52,9 @@ data class Day(val date: String, val zone: String) {
 
 /** Where measuring stopped, so a restarted process continues without losing or repeating time. */
 @Serializable
-data class Mark(val child: String, val deadline: Long, val at: Reading, val screen: Screen = Screen())
+data class Mark(val child: String, val deadline: Long, val at: Reading, val screen: Screen = Screen()) {
+    fun measures(session: Session) = child == session.id && deadline == session.deadline && at.boot == session.boot
+}
 
 private const val CLOCK_CHANGE = 60_000L
 private const val EVENT_SHIFT = 5_000L
@@ -81,10 +84,10 @@ data class UsageLog(
 
     fun confirmDate(now: Reading) = copy(held = false, clock = now).at(now)
 
-    /** Starts measuring a child's session, or continues it after a restart. */
-    fun begin(child: String, deadline: Long, now: Reading): UsageLog {
+    /** Starts measuring a child's session with [screen] showing, or continues it after a restart. */
+    fun begin(child: String, deadline: Long, now: Reading, screen: Screen = Screen()): UsageLog {
         val same = mark != null && mark.child == child && mark.deadline == deadline && mark.at.boot == now.boot
-        return at(now).copy(mark = if (same) mark else Mark(child, deadline, now))
+        return at(now).copy(mark = if (same) mark else Mark(child, deadline, now, screen))
     }
 
     /**
@@ -97,6 +100,10 @@ data class UsageLog(
         var screen = mark.screen
         var used = Used()
         fun count(time: Long) {
+            if (!screen.known) {
+                used += Used(untracked = time.coerceAtLeast(0))
+                return
+            }
             val pkg = screen.front.substringBefore('/')
             if (time <= 0 || !screen.on || pkg.isEmpty() || pkg in ignored) return
             used += Used(if (pkg in approved) mapOf(pkg to time) else emptyMap(), time)
@@ -104,8 +111,10 @@ data class UsageLog(
         val span = until.elapsed - from.elapsed
         if (events == null) used = Used(untracked = span)
         // Event times follow the clock, so they cannot be placed when it changes.
-        else if (until.shiftSince(from) > EVENT_SHIFT) count(span)
-        else {
+        else if (until.shiftSince(from) > EVENT_SHIFT) {
+            count(span)
+            screen = Screen(known = false)
+        } else {
             var last = from.wall
             events.filter { it.time >= from.wall && it.time < until.wall }.sortedBy { it.time }.forEach {
                 count(it.time - last)
@@ -116,6 +125,9 @@ data class UsageLog(
         }
         return add(mark.child, used).at(until).copy(mark = mark.copy(at = until, screen = screen))
     }
+
+    /** Settles an unknown screen when Kids Zone itself is showing. */
+    fun atHome() = if (mark?.screen?.known == false) copy(mark = mark.copy(screen = Screen())) else this
 
     private fun add(child: String, used: Used): UsageLog {
         if (day == null || used == Used()) return this

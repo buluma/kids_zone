@@ -59,16 +59,23 @@ class MainActivity : ComponentActivity() {
         outState.putString("file", file?.toString())
     }
 
+    override fun onPause() {
+        super.onPause()
+        zone.atHome = false
+    }
+
     override fun onResume() {
         super.onResume()
+        zone.atHome = true
         refresh?.cancel()
         refresh = lifecycleScope.launch {
             val settings = zone.settings.first()
             val children = zone.profiles()
             val current = settings.session
             if (settings.managed && zone.owner.dedicated) {
-                val active = children.find { it.id == current?.id }
-                zone.owner.enter(this@MainActivity, active?.takeIf { current != null && zone.left(current) > 0 })
+                val active = children.find { it.id == current?.id }?.takeIf { current != null && zone.left(current) > 0 }
+                if (active != null) zone.measure(active, current!!)
+                zone.owner.enter(this@MainActivity, active)
             }
             if (current != null && zone.left(current) > 0) startTimer()
             profiles = children

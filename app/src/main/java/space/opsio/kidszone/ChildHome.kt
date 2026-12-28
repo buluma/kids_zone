@@ -46,7 +46,12 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
             Action("Switch", !busy && input.isNotBlank()) {
                 work {
                     if (authenticate(input, other.pin.ifBlank { prefs.pin }, if (other.pin.isBlank()) PARENT else other.id) && zone.left(session) > 0) {
-                        update { it.copy(session = session.copy(id = other.id)) }
+                        // Save this child's last seconds before measuring moves to the next one.
+                        UsageTracker(zone, session, child).finish()
+                        val next = session.copy(id = other.id)
+                        update { it.copy(session = next) }
+                        zone.beginUsage(next)
+                        zone.measure(other, next)
                         if (prefs.managed) zone.owner.restrict(other)
                     }
                     input = ""
@@ -69,8 +74,9 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
     }
     val now = remember(seconds) { ZonedDateTime.now() }
     val clock = remember { android.text.format.DateFormat.getTimeFormat(host) }
+    val spent by zone.spent.collectAsState()
     fun decide(pkg: String, stamp: Long?, time: ZonedDateTime) =
-        child.rules.decide(child, Target.App(pkg, stamp), time, zone.left(session), used = null)
+        child.decide(pkg, stamp, time, spent?.takeIf { it.child == child.id } ?: zone.spentBy(child), zone.left(session))
     fun explain(decision: Decision) = decision.explain { clock.format(Date.from(it.toInstant())) }
     Box(Modifier.fillMaxSize().background(theme.copy(alpha = .08f))) {
         if (child.photos.isNotEmpty()) {
@@ -92,7 +98,9 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
             LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(visible, key = { it.pkg }) { item ->
-                    val closed = decide(item.pkg, item.stamp, now).takeIf { !it.allowed }
+                    val current = decide(item.pkg, item.stamp, now)
+                    val closed = current.takeIf { !it.allowed }
+                    val limit = current.left?.takeIf { current.allowed && it < left - 1000 }
                     Surface(onClick = {
                         val intent = packageManager.getLaunchIntentForPackage(item.pkg)
                         val decision = decide(item.pkg, zone.owner.stamp(item.pkg), ZonedDateTime.now())
@@ -108,7 +116,8 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                                 Modifier.size(62.dp), alpha = if (closed == null) 1f else .35f)
                             Spacer(Modifier.height(8.dp))
                             Text(item.label, color = ink, fontFamily = family, textAlign = TextAlign.Center, maxLines = 2)
-                            if (closed != null) Text(explain(closed), color = ink, fontSize = 12.sp, textAlign = TextAlign.Center)
+                            val note = if (closed != null) explain(closed) else limit?.let { duration(it) + " left" }
+                            if (note != null) Text(note, color = ink, fontSize = 12.sp, textAlign = TextAlign.Center)
                         }
                     }
                 }

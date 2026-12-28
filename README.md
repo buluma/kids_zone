@@ -19,9 +19,11 @@ For device tests use a disposable Android 15 AOSP emulator with Clock and Calend
 
 Edit a profile and open Rules to add bedtime, school or other weekly times, choose the apps allowed during each one, or pause an app. A time that ends at or before its start runs into the next day and belongs to the day it starts. When times overlap, an app must be allowed by all of them. Closed apps stay on the child's Home with the reason.
 
-A notice appears one minute before a time closes apps and again when it starts. In managed mode Kids Zone then comes to the front and Android blocks the closed apps. An app that is still allowed also moves to the background once and can be reopened. In supervised mode the rules apply inside Kids Zone only, so an app that is already open stays open.
+A notice appears one minute before a time closes apps and again when it starts. In managed mode Android then blocks the closed apps, and Kids Zone comes to the front if one of them is on screen. Without usage access Kids Zone cannot tell which app is on screen, so it always comes to the front. In supervised mode the rules apply inside Kids Zone only, so an app that is already open stays open.
 
-Rules apply during a session. Daily limits are not available yet.
+Daily limits set the minutes allowed for all screen time, a category or a single app on each weekday. The shortest limit applies. A day marked as having no limits still follows bedtime, other times and paused apps. Limits need usage access. Without it, apps with a limit stay closed. In managed mode an app closes when its time runs out. In supervised mode Kids Zone only stops it from being opened again.
+
+Rules apply during a session.
 
 ## App time
 

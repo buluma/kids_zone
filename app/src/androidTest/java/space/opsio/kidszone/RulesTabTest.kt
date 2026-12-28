@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class RulesTabTest {
-    @Test fun parentAddsBedtimeAndPausesAnApp() = runBlocking {
+    @Test fun parentAddsBedtimeAndALimitAndPausesAnApp() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val zone = instrumentation.targetContext.applicationContext as Zone
         check(zone.profiles().isEmpty() && zone.settings.first() == Settings()) { "Run on an empty test installation" }
@@ -28,7 +28,9 @@ class RulesTabTest {
         val page = UiScrollable(UiSelector().scrollable(true)).apply { setMaxSearchSwipes(12) }
         fun tap(text: String) {
             if (!device.wait(Until.hasObject(By.text(text)), 5000)) page.scrollTextIntoView(text)
-            device.wait(Until.findObject(By.text(text)), 10000).click()
+            requireNotNull(device.wait(Until.findObject(By.text(text)), 10000)) {
+                "No $text on screen. Found " + device.findObjects(By.textContains("")).mapNotNull { it.text }
+            }.click()
             device.waitForIdle()
         }
         fun turnOn(label: String) {
@@ -54,12 +56,20 @@ class RulesTabTest {
             tap("Rules")
             tap("Add bedtime")
             turnOn("Allow Clock")
+            page.scrollTextIntoView("Clock • minutes")
+            tap("Clock • minutes")
+            device.executeShellCommand("input text 30")
+            device.waitForIdle()
+            if ("mInputShown=true" in device.executeShellCommand("dumpsys input_method")) device.pressBack()
+            device.waitForIdle()
+            tap("Use ${java.time.LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())}'s limits every day")
             turnOn("Pause Clock")
             enterPin()
             tap("Save profile")
             assertTrue(device.wait(Until.hasObject(By.text("Parent controls")), 60000))
             val bedtime = Window("Bedtime", DayOfWeek.entries.toSet(), LocalTime.of(21, 0), LocalTime.of(7, 0), setOf(clock))
-            assertEquals(Rules(blocked = setOf(clock), windows = listOf(bedtime)), zone.profiles().single().rules)
+            val limits = DayOfWeek.entries.associateWith { Amounts(apps = mapOf(clock to 30 * 60_000L)) }
+            assertEquals(Rules(blocked = setOf(clock), windows = listOf(bedtime), budgets = limits), zone.profiles().single().rules)
         } finally {
             zone.change { Settings() }
             zone.remove(child.id)

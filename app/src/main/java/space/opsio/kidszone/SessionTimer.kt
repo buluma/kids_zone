@@ -56,14 +56,17 @@ class SessionTimer : Service() {
                             notices.notify(2, notice("warning", "One minute left"))
                             warned = true
                         }
-                        rules?.check(left)
+                        if (child != null && child.rules != Rules()) {
+                            zone.measure(child, session)
+                            rules?.check(left, zone.spentBy(child))
+                        }
                         usage?.check()
                         delay(minOf(left, 1000L))
                     }
                     cancelAlarms(this@SessionTimer)
                     // An emergency dialer must stay available across the deadline.
                     // Returning to Home reapplies the expired policy in onResume.
-                    if (state.managed && zone.owner.dedicated && !zone.owner.emergencyActive) {
+                    if (state.managed && zone.owner.dedicated && !zone.owner.emergencyOpen(child)) {
                         zone.owner.restrict(null)
                         showHome()
                     }
@@ -80,40 +83,57 @@ class SessionTimer : Service() {
     private fun showHome() = startActivity(Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
 
-    /** Closes apps when bedtime or another window starts, and opens them again when it ends. */
+    /** Closes apps when a window starts or a daily limit runs out, and opens them again afterwards. */
     private inner class RuleWatch(private val child: Profile, private val managed: Boolean) {
         private var open: Set<String>? = null
-        private var warned = false
+        private var warned: String? = null
+        private var alarm = Long.MAX_VALUE
 
-        fun check(sessionLeft: Long) {
+        fun check(sessionLeft: Long, spent: Spent) {
             val now = ZonedDateTime.now()
-            val current = child.open(now)
+            val current = child.open(now, spent)
             val previous = open
+            fun reason(pkg: String, time: ZonedDateTime, spent: Spent) = child.decide(pkg, child.apps[pkg], time, spent)
+            fun Set<String>.shownFirst() = spent.front?.takeIf { it in this } ?: firstOrNull()
             if (current != previous) {
-                // After a restart only a stale allowlist needs work. Anything else could cut off an emergency call.
+                // After a restart the allowlist shows what was open before.
                 val closed = if (previous != null) previous - current
                     else if (managed) zone.owner.stillAllowed(child.apps.keys - current) else emptySet()
-                if (managed && (previous != null || closed.isNotEmpty())) {
+                if (managed) {
                     zone.owner.followRules(child)
-                    // Android blocks a closed app from opening again but leaves it on screen if it is already there.
-                    if (closed.isNotEmpty() && !zone.owner.emergencyActive) showHome()
+                    // Without measuring, the app on screen is unknown and may be one that closed.
+                    if (closed.isNotEmpty() && spent.used == null) leaveApp()
                 }
-                closed.firstNotNullOfOrNull { child.windowClosing(it, now) }?.let {
+                closed.shownFirst()?.let { reason(it, now, spent).notice(zone.owner.label(it)) }?.let {
                     notices.cancel(4)
-                    notices.notify(5, notice("warning", "$it has started"))
+                    notices.notify(5, notice("warning", it))
                 }
                 if (closed.isEmpty()) notices.cancel(5)
                 open = current
-                warned = false
-                val next = child.nextClosing(now)?.takeIf { it < sessionLeft }
-                if (next != null) setAlarm(RULES, SystemClock.elapsedRealtime() + next + 2_000)
+                warned = null
             }
-            if (warned) return
+            // Android blocks a closed app from opening again but leaves it on screen if it is already there.
+            if (managed && spent.front in child.apps && spent.front !in current) leaveApp()
+            setClosingAlarm(child.nextClosing(now, spent)?.takeIf { it < sessionLeft })
             val soon = now.plusMinutes(1)
-            (current - child.open(soon)).firstNotNullOfOrNull { child.windowClosing(it, soon) }?.let {
-                notices.notify(4, notice("warning", "$it starts in one minute"))
-                warned = true
+            val ahead = spent.ahead(60_000, child)
+            (current - child.open(soon, ahead)).shownFirst()?.let { reason(it, soon, ahead).warning(zone.owner.label(it)) }?.let {
+                if (it != warned) notices.notify(4, notice("warning", it))
+                warned = it
             }
+        }
+
+        private fun leaveApp() {
+            if (!zone.owner.emergencyOpen(child)) showHome()
+        }
+
+        /** Unused time moves a limit later, so an alarm that is early only needs replacing once it has passed. */
+        private fun setClosingAlarm(left: Long?) {
+            val elapsed = SystemClock.elapsedRealtime()
+            val time = left?.let { elapsed + it + 2_000 } ?: return
+            if (time >= alarm && elapsed < alarm) return
+            alarm = time
+            setAlarm(RULES, time)
         }
     }
 

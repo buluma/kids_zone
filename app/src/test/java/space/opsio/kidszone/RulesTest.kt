@@ -257,7 +257,7 @@ class RulesTest {
     @Test fun profilesSavedBeforeRulesHaveNone() {
         val saved = Json.decodeFromString<Profile>("""{"id":"ada","name":"Ada","apps":{"paint":10}}""")
         assertEquals(Rules(), saved.rules)
-        assertEquals(setOf("paint"), saved.open(at(28, 22)))
+        assertEquals(setOf("paint"), saved.open(at(28, 22), unmeasured))
     }
 
     @Test fun exportKeepsRules() {
@@ -274,18 +274,18 @@ class RulesTest {
 
     @Test fun openAppsFollowTheClock() {
         val child = ada.copy(rules = Rules(windows = listOf(school, bedtime)))
-        assertEquals(setOf("paint", "maths"), child.open(at(28, 7)))
-        assertEquals(setOf("maths"), child.open(at(28, 8)))
-        assertEquals(emptySet<String>(), child.open(at(28, 21)))
-        assertEquals(setOf("maths"), ada.copy(rules = Rules(blocked = setOf("paint"))).open(at(28, 7)))
+        assertEquals(setOf("paint", "maths"), child.open(at(28, 7), unmeasured))
+        assertEquals(setOf("maths"), child.open(at(28, 8), unmeasured))
+        assertEquals(emptySet<String>(), child.open(at(28, 21), unmeasured))
+        assertEquals(setOf("maths"), ada.copy(rules = Rules(blocked = setOf("paint"))).open(at(28, 7), unmeasured))
     }
 
     @Test fun nextClosingIsTheFirstOpenAppToClose() {
         val child = ada.copy(rules = Rules(windows = listOf(school, bedtime)))
-        assertEquals(minutes(60), child.nextClosing(at(28, 7)))
-        assertEquals(minutes(13 * 60), child.nextClosing(at(28, 8)))
-        assertNull(child.nextClosing(at(28, 22)))
-        assertNull(ada.nextClosing(at(28, 7)))
+        assertEquals(minutes(60), child.nextClosing(at(28, 7), unmeasured))
+        assertEquals(minutes(13 * 60), child.nextClosing(at(28, 8), unmeasured))
+        assertNull(child.nextClosing(at(28, 22), unmeasured))
+        assertNull(ada.nextClosing(at(28, 7), unmeasured))
     }
 
     @Test fun closedAppsExplainWhy() {
@@ -301,5 +301,83 @@ class RulesTest {
         val spent = Rules(budgets = budgets(Amounts(device = 0)))
         assertEquals("No time left today", text(decide(rules = spent)))
         assertEquals("Ask a parent to check usage access", text(decide(rules = spent, used = null)))
+    }
+
+    // Daily limits
+
+    private val unmeasured = Spent("ada", MONDAY, null, null)
+    private fun spent(used: Used, front: String? = null, day: DayOfWeek = MONDAY) = Spent("ada", day, used.amounts(ada), front)
+    private fun limited(limits: Amounts) = ada.copy(rules = Rules(budgets = budgets(limits)))
+
+    @Test fun usedTimeAddsUpByCategory() {
+        val child = ada.copy(groups = mapOf("paint" to "Fun", "maths" to "Fun"))
+        val used = Used(mapOf("paint" to 5L, "maths" to 7L, "gone" to 9L), device = 30)
+        assertEquals(Amounts(30, mapOf("Fun" to 12L), mapOf("paint" to 5L, "maths" to 7L, "gone" to 9L)), used.amounts(child))
+    }
+
+    @Test fun appsCloseWhenTheirLimitRunsOut() {
+        val child = limited(Amounts(apps = mapOf("paint" to minutes(30))))
+        assertEquals(setOf("paint", "maths"), child.open(at(28, 16), spent(Used(mapOf("paint" to minutes(29))))))
+        assertEquals(setOf("maths"), child.open(at(28, 16), spent(Used(mapOf("paint" to minutes(30))))))
+        assertEquals(emptySet<String>(), limited(Amounts(device = minutes(30))).open(at(28, 16), spent(Used(device = minutes(30)))))
+    }
+
+    @Test fun withoutMeasuringOnlyLimitedAppsClose() {
+        assertEquals(setOf("maths"), limited(Amounts(apps = mapOf("paint" to minutes(30)))).open(at(28, 16), unmeasured))
+    }
+
+    @Test fun aHeldDayKeepsItsOwnLimits() {
+        val child = ada.copy(rules = Rules(budgets = mapOf(MONDAY to Amounts(device = minutes(30)))))
+        val used = Used(device = minutes(30))
+        assertEquals(emptySet<String>(), child.open(at(29, 16), spent(used)))
+        assertEquals(setOf("paint", "maths"), child.open(at(29, 16), spent(used, day = TUESDAY)))
+    }
+
+    @Test fun nextClosingIncludesLimits() {
+        val child = limited(Amounts(apps = mapOf("paint" to minutes(30))))
+        assertEquals(minutes(10), child.nextClosing(at(28, 16), spent(Used(mapOf("paint" to minutes(20))))))
+    }
+
+    @Test fun lookingAheadCountsOnlyTheAppOnScreen() {
+        val child = limited(Amounts(apps = mapOf("paint" to minutes(30), "maths" to minutes(30))))
+        val used = Used(mapOf("paint" to minutes(29) + 1, "maths" to minutes(29) + 1), device = minutes(59))
+        val ahead = spent(used, front = "paint").ahead(minutes(1), child)
+        assertEquals(setOf("maths"), child.open(at(28, 16), ahead))
+        assertEquals(minutes(60), ahead.used!!.device)
+        assertEquals(minutes(1), spent(Used(), front = "paint").ahead(minutes(1), child).used!!.categories["Art"])
+        assertEquals(spent(used), spent(used).ahead(minutes(1), child))
+        assertEquals(unmeasured, unmeasured.ahead(minutes(1), child))
+    }
+
+    @Test fun noticesNameWhatCloses() {
+        val rules = Rules(windows = listOf(bedtime), budgets = budgets(Amounts(minutes(60), mapOf("Art" to minutes(40)), mapOf("paint" to minutes(30)))))
+        fun reason(used: Used, hour: Int = 16) = decide(rules = rules, now = at(28, hour), used = used.amounts(ada))
+        val app = reason(Used(mapOf("paint" to minutes(30))))
+        assertEquals("No time left today for Paint", app.notice("Paint"))
+        assertEquals("One minute left today for Paint", app.warning("Paint"))
+        val device = reason(Used(device = minutes(60)))
+        assertEquals("No screen time left today", device.notice("Paint"))
+        assertEquals("One minute of screen time left today", device.warning("Paint"))
+        val asleep = reason(Used(), hour = 22)
+        assertEquals("Bedtime has started", asleep.notice("Paint"))
+        assertEquals("Bedtime starts in one minute", asleep.warning("Paint"))
+        assertNull(reason(Used()).notice("Paint"))
+    }
+
+    @Test fun editingLimitsLeavesNothingEmptyBehind() {
+        val rules = Rules().withLimits(MONDAY, Amounts(device = minutes(30)))
+        assertEquals(mapOf(MONDAY to Amounts(device = minutes(30))), rules.budgets)
+        assertEquals(DayOfWeek.entries.toSet(), rules.copyLimits(MONDAY).budgets.keys)
+        assertEquals(Rules(), rules.withLimits(MONDAY, Amounts()))
+        val free = Rules(unrestricted = setOf(MONDAY)).copyLimits(TUESDAY)
+        assertEquals(emptySet<DayOfWeek>(), free.unrestricted)
+        assertEquals(everyDay, Rules(unrestricted = setOf(MONDAY)).copyLimits(MONDAY).unrestricted)
+    }
+
+    @Test fun unapprovingAnAppDropsItsLimit() {
+        val limits = Amounts(minutes(60), apps = mapOf("paint" to minutes(30)))
+        val rules = limited(limits).unapprove("paint").rules
+        assertEquals(budgets(Amounts(minutes(60))), rules.budgets)
+        assertEquals(Rules(), limited(Amounts(apps = mapOf("paint" to 0L))).unapprove("paint").rules)
     }
 }

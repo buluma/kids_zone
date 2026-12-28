@@ -66,6 +66,23 @@ data class Decision(val reason: Reason, val left: Long?, val window: String? = n
         Reason.USAGE_UNKNOWN -> "Ask a parent to check usage access"
         Reason.APP_BUDGET, Reason.CATEGORY_BUDGET, Reason.DEVICE_BUDGET -> "No time left today"
     }
+
+    /** Says what just closed an app called [app]. */
+    fun notice(app: String) = when (reason) {
+        Reason.WINDOW -> "$window has started"
+        Reason.APP_BUDGET, Reason.CATEGORY_BUDGET -> "No time left today for $app"
+        Reason.DEVICE_BUDGET -> "No screen time left today"
+        Reason.USAGE_UNKNOWN -> "App time is not being measured"
+        else -> null
+    }
+
+    /** Says what will close an app called [app] in a minute. */
+    fun warning(app: String) = when (reason) {
+        Reason.WINDOW -> "$window starts in one minute"
+        Reason.APP_BUDGET, Reason.CATEGORY_BUDGET -> "One minute left today for $app"
+        Reason.DEVICE_BUDGET -> "One minute of screen time left today"
+        else -> null
+    }
 }
 
 @Serializable
@@ -79,6 +96,7 @@ data class Rules(
      * Checks the rules in order and stops at the first denial.
      * [sessionLeft] is null without a session timer. [used] covers today and is null when usage access is lost.
      * [bonus] holds today's bonus and rollover time, and raises only the budgets it names.
+     * [day] picks the budgets and differs from [now] while a clock change holds the day.
      */
     fun decide(
         profile: Profile,
@@ -86,7 +104,8 @@ data class Rules(
         now: ZonedDateTime,
         sessionLeft: Long?,
         used: Amounts?,
-        bonus: Amounts = Amounts()
+        bonus: Amounts = Amounts(),
+        day: DayOfWeek = now.dayOfWeek
     ): Decision {
         if (target !is Target.App) return Decision(Reason.ALLOWED, null)
         val pkg = target.pkg
@@ -99,7 +118,7 @@ data class Rules(
         }
         if (sessionLeft != null && sessionLeft <= 0) return Decision(Reason.SESSION, 0)
 
-        val limits = if (now.dayOfWeek in unrestricted) Amounts() else budgets[now.dayOfWeek] ?: Amounts()
+        val limits = if (day in unrestricted) Amounts() else budgets[day] ?: Amounts()
         val category = profile.groups[pkg].orEmpty()
         val spent = used ?: Amounts()
         val remaining = listOfNotNull(
@@ -134,14 +153,50 @@ private fun Window.activeUntil(now: ZonedDateTime) =
 private fun Window.nextStart(now: ZonedDateTime) =
     occurrences(now).firstOrNull { (from, _) -> from.isAfter(now) }?.let { (from, _) -> Duration.between(now, from).toMillis() }
 
-// Budgets need usage tracking, which does not exist yet. Passing unknown usage keeps an app with a budget closed.
-private fun Profile.decide(pkg: String, now: ZonedDateTime) =
-    rules.decide(this, Target.App(pkg, apps[pkg]), now, sessionLeft = null, used = null)
+/**
+ * What a child used today. [day] picks the limits and can lag behind the clock while the day is held.
+ * [used] is null when it could not be measured. [front] is the app on screen, or null for Kids Zone or unknown.
+ */
+data class Spent(val child: String, val day: DayOfWeek, val used: Amounts?, val front: String?) {
+    /** The same day after [time] more of the app on screen. */
+    fun ahead(time: Long, profile: Profile): Spent {
+        if (used == null || front == null) return this
+        val category = profile.groups[front]?.takeIf { it.isNotBlank() }
+        fun Map<String, Long>.more(key: String) = this + (key to (this[key] ?: 0) + time)
+        return copy(used = Amounts((used.device ?: 0) + time,
+            if (category == null) used.categories else used.categories.more(category), used.apps.more(front)))
+    }
+}
+
+fun Used.amounts(profile: Profile) = Amounts(device, apps.entries
+    .filter { profile.groups[it.key]?.isNotBlank() == true }
+    .groupingBy { profile.groups.getValue(it.key) }.fold(0L) { sum, app -> sum + app.value }, apps)
+
+fun Profile.decide(pkg: String, installed: Long?, now: ZonedDateTime, spent: Spent, sessionLeft: Long? = null) =
+    rules.decide(this, Target.App(pkg, installed), now, sessionLeft, spent.used, day = spent.day)
+
+private fun Profile.decide(pkg: String, now: ZonedDateTime, spent: Spent) = decide(pkg, apps[pkg], now, spent)
 
 /** Approved apps the rules leave open. The caller checks that each one is still the approved installation. */
-fun Profile.open(now: ZonedDateTime): Set<String> = apps.keys.filterTo(mutableSetOf()) { decide(it, now).allowed }
+fun Profile.open(now: ZonedDateTime, spent: Spent): Set<String> =
+    apps.keys.filterTo(mutableSetOf()) { decide(it, now, spent).allowed }
 
-/** Milliseconds until the rules close an app that is open now. */
-fun Profile.nextClosing(now: ZonedDateTime): Long? = apps.keys.mapNotNull { pkg -> decide(pkg, now).takeIf { it.allowed }?.left }.minOrNull()
+/** Milliseconds until the rules can close an app that is open now. */
+fun Profile.nextClosing(now: ZonedDateTime, spent: Spent): Long? =
+    apps.keys.mapNotNull { pkg -> decide(pkg, now, spent).takeIf { it.allowed }?.left }.minOrNull()
 
-fun Profile.windowClosing(pkg: String, now: ZonedDateTime): String? = decide(pkg, now).window
+/** Keeps days without limits out of the saved rules. */
+fun Rules.withLimits(day: DayOfWeek, limits: Amounts) =
+    copy(budgets = if (limits == Amounts()) budgets - day else budgets + (day to limits))
+
+fun Rules.copyLimits(day: DayOfWeek): Rules {
+    val limits = budgets[day]
+    val days = DayOfWeek.entries
+    return copy(budgets = if (limits == null) emptyMap() else days.associateWith { limits },
+        unrestricted = if (day in unrestricted) days.toSet() else emptySet())
+}
+
+fun Rules.without(pkg: String): Rules = budgets.entries.fold(copy(blocked = blocked - pkg,
+    windows = windows.map { it.copy(apps = it.apps - pkg) })) { rules, (day, limits) ->
+    rules.withLimits(day, limits.copy(apps = limits.apps - pkg))
+}

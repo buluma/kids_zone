@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -65,6 +65,7 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
             TextButton({ set(rules.copy(windows = rules.windows + preset)) }) { Text("Add ${preset.name.lowercase()}") }
         }
     }
+    LimitEditor(host, draft, approved, set)
     Text("Paused apps stay approved but closed until you turn this off.")
     if (approved.isEmpty()) Text("Approve apps first.")
     approved.forEach { app ->
@@ -74,6 +75,49 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
         }
     }
 }
+
+@Composable
+private fun LimitEditor(host: MainActivity, draft: Profile, approved: List<Installed>, set: (Rules) -> Unit) = with(host) {
+    val rules = draft.rules
+    var day by remember { mutableStateOf(java.time.LocalDate.now().dayOfWeek) }
+    val limits = rules.budgets[day] ?: Amounts()
+    val name = day.getDisplayName(TextStyle.FULL, Locale.getDefault())
+    fun change(limits: Amounts) = set(rules.withLimits(day, limits))
+    fun Map<String, Long>.with(key: String, time: Long?) = if (time == null) this - key else this + (key to time)
+    Text("Daily limits", style = MaterialTheme.typography.titleLarge)
+    Text("Minutes allowed each day. Leave a box empty for no limit, or enter 0 to keep it closed. The shortest limit applies.")
+    if (rules.budgets.isNotEmpty() && !zone.usageAccess())
+        Text("Usage access is off, so apps with a daily limit stay closed. Turn it on under Device checks.")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        DayOfWeek.entries.forEach {
+            FilterChip(it == day, { day = it }, { Text(it.getDisplayName(TextStyle.SHORT, Locale.getDefault())) })
+        }
+    }
+    val free = day in rules.unrestricted
+    Toggle("No limits on $name", free) {
+        set(rules.copy(unrestricted = if (free) rules.unrestricted - day else rules.unrestricted + day))
+    }
+    if (!free) {
+        MinutesField("All screen time", limits.device) { change(limits.copy(device = it)) }
+        // A renamed category keeps its old limit here so it is not forgotten.
+        val current = draft.categories(approved.map { it.pkg })
+        (current + limits.categories.keys).distinct().sorted().forEach { category ->
+            MinutesField(if (category in current) "$category apps" else "$category (no apps)", limits.categories[category]) {
+                change(limits.copy(categories = limits.categories.with(category, it)))
+            }
+        }
+        approved.forEach { app ->
+            MinutesField(app.label, limits.apps[app.pkg]) { change(limits.copy(apps = limits.apps.with(app.pkg, it))) }
+        }
+    }
+    TextButton({ set(rules.copyLimits(day)) }) { Text("Use $name's limits every day") }
+}
+
+@Composable
+private fun MinutesField(label: String, time: Long?, set: (Long?) -> Unit) =
+    Field("$label • minutes", time?.let { (it / 60_000).toString() }.orEmpty(), digits = true) { text ->
+        set(text.take(4).toLongOrNull()?.coerceAtMost(24 * 60)?.times(60_000))
+    }
 
 @Composable
 private fun TimeButton(host: MainActivity, label: String, time: LocalTime, set: (LocalTime) -> Unit) {

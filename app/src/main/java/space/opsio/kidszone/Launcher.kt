@@ -212,6 +212,8 @@ suspend fun MainActivity.begin(child: Profile, minutes: Int) {
     val managed = zone.owner.dedicated
     update { it.copy(session = session, managed = managed) }
     page = "locked"
+    zone.beginUsage(session)
+    zone.measure(child, session)
     if (managed) devicePolicy { zone.owner.enter(this, child) }
     startTimer()
 }

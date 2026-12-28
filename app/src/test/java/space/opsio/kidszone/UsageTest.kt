@@ -97,6 +97,34 @@ class UsageTest {
         assertEquals(20 * second, log.follow(emptyList(), jumped).today().apps["paint"])
     }
 
+    @Test fun afterAClockChangeTheScreenIsUnknownUntilSomethingOpens() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second))
+        val jumped = start.after(20 * second).let { it.copy(wall = it.wall + 5 * hour) }
+        val unsure = log.follow(emptyList(), jumped)
+        assertFalse(unsure.mark!!.screen.known)
+        val maths = ScreenEvent(jumped.wall + 10 * second, ScreenEvent.Type.OPENED, "maths/Main")
+        val sure = unsure.follow(listOf(maths), jumped.after(30 * second))
+        assertTrue(sure.mark!!.screen.known)
+        assertEquals(mapOf("paint" to 20 * second, "maths" to 20 * second), sure.today().apps)
+        assertEquals(10 * second, sure.today().untracked)
+    }
+
+    @Test fun unknownScreenTimeIsAGapNotFreeTime() {
+        val log = UsageLog().begin("ada", hour, start, Screen(known = false)).follow(emptyList(), start.after(minute))
+        assertEquals(Used(untracked = minute), log.today())
+        assertFalse(log.mark!!.screen.known)
+        assertFalse(Screen(known = false).after(screen(0, true)).known)
+    }
+
+    @Test fun kidsZoneOnScreenSettlesAnUnknownScreen() {
+        val unsure = UsageLog().begin("ada", hour, start, Screen(known = false))
+        val home = unsure.atHome()
+        assertEquals(Screen(), home.mark!!.screen)
+        assertEquals(Used(), home.follow(emptyList(), start.after(minute)).today())
+        val painting = begin().follow(listOf(opened(0, "paint/Main")), start.after(second))
+        assertEquals(painting, painting.atHome())
+    }
+
     @Test fun removingAChildRemovesTheirTime() {
         val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(minute)).forget("ada")
         assertEquals(Used(), log.today())
