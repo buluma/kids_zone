@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { databasePath } from './config.ts';
 import { open } from './db.ts';
+import { Parents } from './parents.ts';
 import { Store } from './store.ts';
 
 const usage = `Usage: bun run admin COMMAND
+  password                  set the parent password for the reports, and end every login
   pair NAME                 make a code that pairs one device, valid for ten minutes
   devices                   list devices
   revoke DEVICE             stop accepting a device, keeping what it sent
@@ -25,7 +28,27 @@ const shown = (name: string | null, missing: string) => name?.replace(/[\p{Cc}\p
 const when = (time: number | null) => (time === null ? 'never' : new Date(time).toLocaleString('sv'));
 
 const [command, ...args] = process.argv.slice(2);
-const commands: Record<string, (store: Store) => void> = {
+
+/** Reads a line without showing it when a person types it. */
+function secret(question: string): string {
+  if (!process.stdin.isTTY) return readFileSync(0, 'utf8').split('\n')[0]!;
+  Bun.spawnSync(['stty', '-echo'], { stdin: 'inherit' });
+  try {
+    return prompt(question) ?? '';
+  } finally {
+    Bun.spawnSync(['stty', 'echo'], { stdin: 'inherit' });
+    console.log();
+  }
+}
+
+const commands: Record<string, (store: Store) => void | Promise<void>> = {
+  password: async store => {
+    const password = secret('New parent password, at least 12 characters:');
+    if (password.length < 12 || password.length > 200) fail('Use 12 to 200 characters.');
+    if (process.stdin.isTTY && secret('Again:') !== password) fail('The two are different.');
+    await new Parents(store.db).setPassword(password);
+    console.log('Set. Every parent has to log in again.');
+  },
   pair: store => {
     const name = args.join(' ').trim();
     if (!name) fail(usage);
@@ -69,5 +92,5 @@ const commands: Record<string, (store: Store) => void> = {
 const run = command && Object.hasOwn(commands, command) ? commands[command] : undefined;
 if (!run) fail(usage);
 const store = new Store(open(databasePath));
-run(store);
+await run(store);
 store.db.close();

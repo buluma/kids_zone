@@ -35,4 +35,34 @@ class ContractTest {
             day["extra"]?.let { assertEquals(it, Json.encodeToJsonElement(Json.decodeFromJsonElement<Amounts>(it))) }
         }
     }
+
+    /** Takes the example apart into what the app keeps and expects the app to send exactly the example again. */
+    @Test fun theAppSendsExactlyTheExample() {
+        val children = list("days").groupBy({ it.text("profile") }) { it }
+        fun <T> days(read: (JsonObject) -> T?) = children.mapValues { (_, days) ->
+            days.mapNotNull { day -> read(day)?.let { day.text("date") to it } }.toMap()
+        }
+        val log = UsageLog(
+            children = days { Json.decodeFromJsonElement<Used>(JsonObject(it - setOf("profile", "date", "extra"))) },
+            extras = days { day -> day["extra"]?.let { Json.decodeFromJsonElement<Amounts>(it) } })
+        val events = list("events").map {
+            Event(it.text("id"), it.getValue("data").jsonObject.text("type"), it["profile"]?.jsonPrimitive?.content, it.text("day"),
+                it.getValue("at").toString(), it.getValue("data").toString())
+        }
+        val profiles = list("profiles").map { Json.decodeFromJsonElement<Profile>(it) }
+        val sent = syncBody(1, Json.decodeFromJsonElement(example.getValue("sentAt")), Json.decodeFromJsonElement(example.getValue("device")),
+            profiles.map { it.copy(pin = "secret", photos = listOf("photo")) },
+            list("apps").map { Json.decodeFromJsonElement<AppName>(it) }, log, events)
+        assertEquals(example, Json.parseToJsonElement(sent))
+    }
+
+    @Test fun pairingHasTheAgreedFormat() {
+        fun read(name: String) = File("../contract/$name").readText()
+        assertEquals(Json.parseToJsonElement(read("pair-request.json")), Json.parseToJsonElement(pairBody("ABCDE-FGHJK")))
+        assertEquals("example-token-shown-once", readToken(read("pair-response.json")))
+        assertNull(readToken("<html>Welcome to the hotel Wi-Fi</html>"))
+        assertNull(readToken("""{"token":""}"""))
+    }
+
+    private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
 }

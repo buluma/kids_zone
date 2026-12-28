@@ -10,7 +10,13 @@ For device tests use a disposable Android 15 AOSP emulator with Clock and Calend
 
 ## Family server
 
-`server/` holds an optional server that will collect what the app records. The app does not send anything yet. See [its README](server/README.md). `contract/` holds example messages that the tests of both sides read.
+`server/` holds an optional server that collects what the app records. It has a page with reports for parents. See [its README](server/README.md) to run it.
+
+Open Family server in parent controls, then enter the server's address, a code from `bun run admin pair` and the parent PIN. The address must use HTTPS with a certificate Android trusts. An unpaired device sends nothing.
+
+A paired device sends every 15 minutes and after a session, on Wi-Fi that is not metered. Send now works on any network. It sends profiles without PINs and wallpapers, the names of installed apps, daily app time, extra time, the device's model and settings, and the history. Events wait up to 90 days of use while the server cannot be reached. Nothing the server answers can change a rule, a session or the lock, and those work the same without it.
+
+Unpairing or a revoked device stops sending. What the server has stays there. `contract/` holds example messages that the tests of both sides read.
 
 ## Handover
 
@@ -37,13 +43,13 @@ Rules apply during a session.
 
 Turn on usage access for Kids Zone under Device checks. Android requires a parent to do this in Settings, including on managed devices. During a session Kids Zone then measures how long each approved app is on screen, and the time spent outside Kids Zone overall. Emergency calls do not count. Parent controls show today's totals for each child. Time without usage access is shown as not measured. In split screen only the app opened last counts.
 
-Measurements stay on the device for 31 days of use and are not exported. A day ends at local midnight. If someone changes the clock by hand, the day is held until automatic time is on or a parent confirms the date. Kids Zone cannot detect a change made before a restart.
+The device keeps measurements for 31 days of use. They are not exported and leave it only for a paired family server. A day ends at local midnight. If someone changes the clock by hand, the day is held until automatic time is on or a parent confirms the date. Kids Zone cannot detect a change made before a restart.
 
 ## History
 
 Each child's card in parent controls has a History. It shows sessions, each use of an app, apps a child tried to open while they were closed, apps closed by the rules, extra time, wrong PINs, emergency dialer use, permission and clock changes, restarts and errors. It never holds a PIN, a code, screen content or call details. App use needs usage access and is recorded during sessions only.
 
-The history stays on the device for 31 days of use and is not exported. Deleting a profile deletes its history. A failure to write the history never delays a rule, the lock or a parent exit.
+The history shows 31 days of use and is not exported. It leaves the device only for a paired family server. Deleting a profile deletes its history. A failure to write the history never delays a rule, the lock or a parent exit.
 
 ## Managed emulator
 

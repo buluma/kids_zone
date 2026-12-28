@@ -1,9 +1,15 @@
 package space.opsio.kidszone
 
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.GeneralSecurityException
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
@@ -63,5 +69,31 @@ object Secrets {
         require(file.size >= 48 && file.copyOf(4).contentEquals(magic))
         return cipher(Cipher.DECRYPT_MODE, pass, file.copyOfRange(4, 20), file.copyOfRange(20, 32))
             .doFinal(file, 32, file.size - 32)
+    }
+}
+
+/** Encrypts with a key Android keeps for this installation. The key cannot be read or copied to another device. */
+object DeviceKey {
+    private const val ALIAS = "family"
+    private const val IV = 12
+    private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
+    private fun existing() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as SecretKey?
+
+    private fun create() = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+        init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+    }.generateKey()
+
+    fun encrypt(text: String): String {
+        val cipher = cipher().apply { init(Cipher.ENCRYPT_MODE, existing() ?: create()) }
+        return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(text.toByteArray()))
+    }
+
+    fun decrypt(sealed: String): String {
+        val data = Base64.getDecoder().decode(sealed)
+        val key = existing() ?: throw GeneralSecurityException("No key")
+        return cipher().apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, IV)) }
+            .doFinal(data, IV, data.size - IV).decodeToString()
     }
 }
