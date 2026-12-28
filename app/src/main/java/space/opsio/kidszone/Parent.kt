@@ -206,8 +206,8 @@ private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = wi
                 if (original.name.isNotBlank()) Toggle("Delete this profile", deleting) { deleting = it }
             }
         }
-        val complete = draft.rules.windows.all { it.name.isNotBlank() && it.days.isNotEmpty() }
-        if (!complete) Text("Give every time under Rules a name and at least one day.")
+        val complete = draft.rules.windows.all { it.name.isNotBlank() && it.days.isNotEmpty() } && draft.rules.dates.all { it.name.isNotBlank() }
+        if (!complete) Text("Under Rules, give every time a name and at least one day, and every special date a name.")
         Field("Confirm parent PIN", pin, true, true) { pin = it }
         Action(if (deleting) "Delete profile" else "Save profile", !busy && draft.name.isNotBlank() && (complete || deleting) &&
             pin.isNotEmpty() && (profilePin.isEmpty() || profilePin.length in 4..12)) {

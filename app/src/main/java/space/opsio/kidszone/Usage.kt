@@ -84,7 +84,7 @@ data class UsageLog(
         return copy(extras = if (days.isEmpty()) extras - child else extras + (child to days))
     }
 
-    fun spent(child: Profile) = Spent(child.id, LocalDate.parse(day!!.date).dayOfWeek, used(child.id).amounts(child), null, extra(child.id))
+    fun spent(child: Profile) = Spent(child.id, LocalDate.parse(day!!.date), used(child.id).amounts(child), null, extra(child.id))
 
     /**
      * Moves to a new day at local midnight. A manual clock change holds the current day until Android sets the

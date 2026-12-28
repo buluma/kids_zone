@@ -305,8 +305,8 @@ class RulesTest {
 
     // Daily limits
 
-    private val unmeasured = Spent("ada", MONDAY, null, null)
-    private fun spent(used: Used, front: String? = null, day: DayOfWeek = MONDAY) = Spent("ada", day, used.amounts(ada), front)
+    private val unmeasured = Spent("ada", at(28, 0).toLocalDate(), null, null)
+    private fun spent(used: Used, front: String? = null, day: Int = 28) = Spent("ada", at(day, 0).toLocalDate(), used.amounts(ada), front)
     private fun limited(limits: Amounts) = ada.copy(rules = Rules(budgets = budgets(limits)))
 
     @Test fun usedTimeAddsUpByCategory() {
@@ -330,7 +330,7 @@ class RulesTest {
         val child = ada.copy(rules = Rules(budgets = mapOf(MONDAY to Amounts(device = minutes(30)))))
         val used = Used(device = minutes(30))
         assertEquals(emptySet<String>(), child.open(at(29, 16), spent(used)))
-        assertEquals(setOf("paint", "maths"), child.open(at(29, 16), spent(used, day = TUESDAY)))
+        assertEquals(setOf("paint", "maths"), child.open(at(29, 16), spent(used, day = 29)))
     }
 
     @Test fun nextClosingIncludesLimits() {
@@ -407,5 +407,84 @@ class RulesTest {
         assertEquals(Amounts(minutes(5), mapOf("Art" to minutes(5)), mapOf("paint" to minutes(5))), chosen.extra(minutes(5)))
         assertEquals(Amounts(), emptyList<Limit>().extra(minutes(5)))
         assertEquals(Amounts(apps = mapOf("paint" to 1L)), Amounts() + Amounts(apps = mapOf("paint" to 1L)))
+    }
+
+    // Special dates
+
+    private fun date(day: Int) = at(day, 0).toLocalDate()
+    private val holiday = SpecialDate("Holiday", date(28), date(30), skipped = setOf(school.id))
+
+    @Test fun aSpecialDateSwitchesOffOnlyTheChosenTimes() {
+        val everySchoolDay = school.copy(days = everyDay)
+        val rules = Rules(windows = listOf(everySchoolDay, bedtime), dates = listOf(holiday))
+        assertTrue(decide(paint, rules, at(28, 9)).allowed)
+        assertTrue(decide(paint, rules, at(30, 9)).allowed)
+        assertEquals("School", decide(paint, rules, at(27, 9)).window)
+        assertEquals("School", decide(paint, rules, at(31, 9)).window)
+        assertEquals("Bedtime", decide(paint, rules, at(29, 22)).window)
+    }
+
+    @Test fun aSwitchedOffNightCoversTheWholeNight() {
+        val rules = Rules(windows = listOf(bedtime), dates = listOf(SpecialDate("New Year's Eve", date(31), date(31), setOf(bedtime.id))))
+        val newYear = at(31, 23, 59).plusMinutes(1)
+        assertFalse(decide(rules = rules, now = at(31, 6)).allowed)
+        assertTrue(decide(rules = rules, now = at(31, 22)).allowed)
+        assertTrue(decide(rules = rules, now = newYear.plusHours(3)).allowed)
+        assertFalse(decide(rules = rules, now = newYear.plusHours(21)).allowed)
+        assertEquals(minutes(22 * 60), decide(rules = rules, now = at(31, 23)).left)
+    }
+
+    @Test fun aSpecialDateCanChangeLimits() {
+        val usual = Rules(budgets = mapOf(MONDAY to Amounts(minutes(30)), SATURDAY to Amounts(minutes(90))), unrestricted = setOf(SUNDAY))
+        fun left(date: SpecialDate, day: Int = 28) = decide(rules = usual.copy(dates = listOf(date)), now = at(day, 16)).left
+        val plain = SpecialDate("Day off", date(28), date(28))
+        assertEquals(minutes(30), left(plain))
+        assertEquals(minutes(90), left(plain.copy(limitsLike = SATURDAY)))
+        assertNull(left(plain.copy(limitsLike = SUNDAY)))
+        assertNull(left(plain.copy(unrestricted = true)))
+        assertEquals(minutes(90), left(plain.copy(unrestricted = true), day = 26))
+    }
+
+    @Test fun specialDatesKeepPausedAppsPaused() {
+        val rules = Rules(blocked = setOf("paint"), dates = listOf(holiday.copy(unrestricted = true)))
+        assertEquals(Reason.BLOCKED, decide(paint, rules).reason)
+    }
+
+    @Test fun theDateThatStartsLaterWins() {
+        val rules = Rules(windows = listOf(school), budgets = budgets(Amounts(minutes(30))), dates = listOf(
+            SpecialDate("Test day", date(28), date(28)), holiday.copy(first = date(20), unrestricted = true)))
+        assertEquals("School", decide(paint, rules, at(28, 9)).window)
+        assertEquals(minutes(30), decide(paint, rules, at(28, 16)).left)
+        assertEquals(minutes((5 * 24 + 16) * 60), decide(paint, rules, at(29, 16)).left)
+        val sameStart = rules.copy(windows = emptyList(), dates = listOf(SpecialDate("First", date(28), date(28)), SpecialDate("Second", date(28), date(28), unrestricted = true)))
+        assertNull(decide(paint, sameStart, at(28, 16)).left)
+    }
+
+    @Test fun aHeldDayKeepsItsSpecialLimits() {
+        val child = ada.copy(rules = Rules(budgets = budgets(Amounts(minutes(30))), dates = listOf(SpecialDate("Day off", date(28), date(28), unrestricted = true))))
+        val used = Used(device = minutes(30))
+        assertEquals(setOf("paint", "maths"), child.open(at(29, 16), spent(used, day = 28)))
+        assertEquals(emptySet<String>(), child.open(at(29, 16), spent(used, day = 29)))
+    }
+
+    @Test fun removingATimeCleansUpSpecialDates() {
+        val rules = Rules(windows = listOf(school, bedtime), dates = listOf(holiday.copy(skipped = setOf(school.id, bedtime.id))))
+        val left = rules.withoutWindow(school.id)
+        assertEquals(listOf(bedtime), left.windows)
+        assertEquals(setOf(bedtime.id), left.dates.single().skipped)
+    }
+
+    @Test fun specialDatesSurviveSaving() {
+        val child = ada.copy(rules = Rules(windows = listOf(school), dates = listOf(holiday.copy(limitsLike = SATURDAY, unrestricted = true))))
+        assertEquals(child, Json.decodeFromString<Profile>(Json.encodeToString(child)))
+        assertEquals(child.rules, child.portable().rules)
+    }
+
+    @Test fun timesSavedBeforeSpecialDatesGetTheirOwnId() {
+        val old = """{"windows":[{"name":"A","days":["MONDAY"],"start":"08:00","end":"09:00"},{"name":"B","days":["MONDAY"],"start":"08:00","end":"09:00"}]}"""
+        val rules = Json.decodeFromString<Rules>(old)
+        assertEquals(2, rules.windows.map { it.id }.toSet().size)
+        assertEquals(emptyList<SpecialDate>(), rules.dates)
+        assertEquals(rules, Json.decodeFromString<Rules>(Json.encodeToString(rules)))
     }
 }

@@ -1,5 +1,6 @@
 package space.opsio.kidszone
 
+import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.text.format.DateFormat
 import androidx.compose.foundation.horizontalScroll
@@ -12,10 +13,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.util.Locale
+import java.util.UUID
 
 private val everyDay = DayOfWeek.entries.toSet()
 private val presets = listOf(
@@ -54,7 +58,7 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
                         replace(index, window.copy(apps = if (on) window.apps - app.pkg else window.apps + app.pkg))
                     }
                 }
-                TextButton({ set(rules.copy(windows = rules.windows.filterIndexed { i, _ -> i != index })) }) {
+                TextButton({ set(rules.withoutWindow(window.id)) }) {
                     Text("Remove ${window.name}")
                 }
             }
@@ -62,10 +66,11 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
     }
     Row(Modifier.horizontalScroll(rememberScrollState())) {
         presets.forEach { preset ->
-            TextButton({ set(rules.copy(windows = rules.windows + preset)) }) { Text("Add ${preset.name.lowercase()}") }
+            TextButton({ set(rules.copy(windows = rules.windows + preset.copy(id = UUID.randomUUID().toString()))) }) { Text("Add ${preset.name.lowercase()}") }
         }
     }
     LimitEditor(host, draft, approved, set)
+    SpecialDates(host, rules, set)
     Text("Paused apps stay approved but closed until you turn this off.")
     if (approved.isEmpty()) Text("Approve apps first.")
     approved.forEach { app ->
@@ -79,7 +84,7 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
 @Composable
 private fun LimitEditor(host: MainActivity, draft: Profile, approved: List<Installed>, set: (Rules) -> Unit) = with(host) {
     val rules = draft.rules
-    var day by remember { mutableStateOf(java.time.LocalDate.now().dayOfWeek) }
+    var day by remember { mutableStateOf(LocalDate.now().dayOfWeek) }
     val limits = rules.budgets[day] ?: Amounts()
     val name = day.getDisplayName(TextStyle.FULL, Locale.getDefault())
     fun change(limits: Amounts) = set(rules.withLimits(day, limits))
@@ -112,6 +117,52 @@ private fun LimitEditor(host: MainActivity, draft: Profile, approved: List<Insta
     }
     TextButton({ set(rules.copyLimits(day)) }) { Text("Use $name's limits every day") }
 }
+
+private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.getDefault())
+
+@Composable
+private fun SpecialDates(host: MainActivity, rules: Rules, set: (Rules) -> Unit) {
+    Text("Special dates", style = MaterialTheme.typography.titleLarge)
+    Text("Change the usual week for a holiday or a single day. If dates overlap, the one that starts later is used.")
+    fun replace(index: Int, date: SpecialDate) =
+        set(rules.copy(dates = rules.dates.mapIndexed { i, old -> if (i == index) date else old }))
+    rules.dates.forEachIndexed { index, date ->
+        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("Date name", date.name) { replace(index, date.copy(name = it.take(24))) }
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    DateButton(host, "First day", date.first) { replace(index, date.copy(first = it, last = maxOf(it, date.last))) }
+                    DateButton(host, "Last day", date.last) { replace(index, date.copy(last = it, first = minOf(it, date.first))) }
+                }
+                if (date.last < LocalDate.now()) Text("This date has passed.")
+                rules.windows.forEach { window ->
+                    val on = window.id !in date.skipped
+                    Toggle("Keep ${window.name} (${window.start})", on) {
+                        replace(index, date.copy(skipped = if (on) date.skipped + window.id else date.skipped - window.id))
+                    }
+                }
+                Text("Daily limits")
+                val likes = DayOfWeek.entries.associateBy { "Like ${it.short()}" }
+                val current = if (date.unrestricted) "None" else date.limitsLike?.let { "Like ${it.short()}" } ?: "Usual"
+                Choices(listOf("Usual", "None") + likes.keys, current) {
+                    replace(index, date.copy(unrestricted = it == "None", limitsLike = likes[it]))
+                }
+                if (date.skipped.isEmpty() && !date.unrestricted && date.limitsLike == null) Text("Nothing changes on this date yet.")
+                TextButton({ set(rules.copy(dates = rules.dates.filterIndexed { i, _ -> i != index })) }) { Text("Remove ${date.name}") }
+            }
+        }
+    }
+    TextButton({
+        val today = LocalDate.now()
+        set(rules.copy(dates = rules.dates + SpecialDate("Holiday", today, today)))
+    }) { Text("Add special date") }
+}
+
+@Composable
+private fun DateButton(host: MainActivity, label: String, date: LocalDate, set: (LocalDate) -> Unit) = TextButton({
+    DatePickerDialog(host, { _, year, month, day -> set(LocalDate.of(year, month + 1, day)) },
+        date.year, date.monthValue - 1, date.dayOfMonth).show()
+}) { Text("$label • ${date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))}") }
 
 @Composable
 private fun MinutesField(label: String, time: Long?, set: (Long?) -> Unit) =

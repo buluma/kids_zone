@@ -2,8 +2,10 @@ package space.opsio.kidszone
 
 import java.time.DayOfWeek
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import java.util.UUID
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -24,6 +26,12 @@ object LocalTimeSerializer : KSerializer<LocalTime> {
     override fun deserialize(decoder: Decoder): LocalTime = LocalTime.parse(decoder.decodeString())
 }
 
+object LocalDateSerializer : KSerializer<LocalDate> {
+    override val descriptor = PrimitiveSerialDescriptor("space.opsio.kidszone.LocalDate", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: LocalDate) = encoder.encodeString(value.toString())
+    override fun deserialize(decoder: Decoder): LocalDate = LocalDate.parse(decoder.decodeString())
+}
+
 /**
  * A weekly bedtime, blocked period or school time. Only [apps] stay available during it.
  * When [end] is not after [start], it runs past midnight and still belongs to the day it starts.
@@ -34,7 +42,22 @@ data class Window(
     val days: Set<DayOfWeek>,
     @Serializable(with = LocalTimeSerializer::class) val start: LocalTime,
     @Serializable(with = LocalTimeSerializer::class) val end: LocalTime,
-    val apps: Set<String> = emptySet()
+    val apps: Set<String> = emptySet(),
+    val id: String = UUID.randomUUID().toString()
+)
+
+/**
+ * Days that differ from the usual week, such as a holiday. The times in [skipped] do not start on them.
+ * [unrestricted] lifts the daily limits. Otherwise [limitsLike] borrows another weekday's limits.
+ */
+@Serializable
+data class SpecialDate(
+    val name: String,
+    @Serializable(with = LocalDateSerializer::class) val first: LocalDate,
+    @Serializable(with = LocalDateSerializer::class) val last: LocalDate,
+    val skipped: Set<String> = emptySet(),
+    val limitsLike: DayOfWeek? = null,
+    val unrestricted: Boolean = false
 )
 
 /** Milliseconds for the whole device, each category and each app. A missing limit means no limit. */
@@ -96,7 +119,8 @@ data class Rules(
     val blocked: Set<String> = emptySet(),
     val windows: List<Window> = emptyList(),
     val unrestricted: Set<DayOfWeek> = emptySet(),
-    val budgets: Map<DayOfWeek, Amounts> = emptyMap()
+    val budgets: Map<DayOfWeek, Amounts> = emptyMap(),
+    val dates: List<SpecialDate> = emptyList()
 ) {
     /**
      * Checks the rules in order and stops at the first denial.
@@ -111,7 +135,7 @@ data class Rules(
         sessionLeft: Long?,
         used: Amounts?,
         bonus: Amounts = Amounts(),
-        day: DayOfWeek = now.dayOfWeek
+        day: LocalDate = now.toLocalDate()
     ): Decision {
         if (target !is Target.App) return Decision(Reason.ALLOWED, null)
         val pkg = target.pkg
@@ -120,7 +144,7 @@ data class Rules(
 
         val closed = windows.filter { pkg !in it.apps }
         closed.forEach { window ->
-            window.activeUntil(now)?.let { return Decision(Reason.WINDOW, 0, window.name, it) }
+            activeUntil(window, now)?.let { return Decision(Reason.WINDOW, 0, window.name, it) }
         }
         if (sessionLeft != null && sessionLeft <= 0) return Decision(Reason.SESSION, 0)
 
@@ -136,37 +160,47 @@ data class Rules(
         val shortest = remaining.minByOrNull { it.second }
         if (shortest != null && shortest.second == 0L) return Decision(shortest.first, 0)
 
-        val nextWindow = closed.mapNotNull { it.nextStart(now) }.minOrNull()
+        val nextWindow = closed.mapNotNull { nextStart(it, now) }.minOrNull()
         return Decision(Reason.ALLOWED, listOfNotNull(shortest?.second, sessionLeft, nextWindow).minOrNull())
     }
 
-    fun limits(day: DayOfWeek) = if (day in unrestricted) Amounts() else budgets[day] ?: Amounts()
+    /** The special date for a day. When several match, the one that starts last wins, then the one listed last. */
+    fun specialDate(day: LocalDate) = dates.filter { day >= it.first && day <= it.last }.sortedBy { it.first }.lastOrNull()
+
+    fun limits(day: LocalDate): Amounts {
+        val special = specialDate(day)
+        val weekday = special?.limitsLike ?: day.dayOfWeek
+        return if (special?.unrestricted == true || weekday in unrestricted) Amounts() else budgets[weekday] ?: Amounts()
+    }
+
+    fun withoutWindow(id: String) = copy(windows = windows.filter { it.id != id },
+        dates = dates.map { it.copy(skipped = it.skipped - id) })
+
+    /** Starts and ends from yesterday, which may still be running, to the same weekday next week. */
+    private fun occurrences(window: Window, now: ZonedDateTime) = (-1L..7L).asSequence()
+        .map { now.toLocalDate().plusDays(it) }
+        .filter { it.dayOfWeek in window.days && specialDate(it)?.skipped?.contains(window.id) != true }
+        .map { day ->
+            val lastDay = if (window.end > window.start) day else day.plusDays(1)
+            day.atTime(window.start).atZone(now.zone) to lastDay.atTime(window.end).atZone(now.zone)
+        }
+
+    private fun activeUntil(window: Window, now: ZonedDateTime) = occurrences(window, now)
+        .firstOrNull { (from, until) -> !now.isBefore(from) && now.isBefore(until) }?.second
+
+    private fun nextStart(window: Window, now: ZonedDateTime) = occurrences(window, now)
+        .firstOrNull { (from, _) -> from.isAfter(now) }?.let { (from, _) -> Duration.between(now, from).toMillis() }
 
     private fun left(reason: Reason, limit: Long?, bonus: Long?, used: Long?) =
         limit?.let { reason to (it + (bonus ?: 0) - (used ?: 0)).coerceAtLeast(0) }
 }
-
-/** Starts and ends from yesterday, which may still be running, to the same weekday next week. */
-private fun Window.occurrences(now: ZonedDateTime) = (-1L..7L).asSequence()
-    .map { now.toLocalDate().plusDays(it) }
-    .filter { it.dayOfWeek in days }
-    .map { day ->
-        val lastDay = if (end > start) day else day.plusDays(1)
-        day.atTime(start).atZone(now.zone) to lastDay.atTime(end).atZone(now.zone)
-    }
-
-private fun Window.activeUntil(now: ZonedDateTime) =
-    occurrences(now).firstOrNull { (from, until) -> !now.isBefore(from) && now.isBefore(until) }?.second
-
-private fun Window.nextStart(now: ZonedDateTime) =
-    occurrences(now).firstOrNull { (from, _) -> from.isAfter(now) }?.let { (from, _) -> Duration.between(now, from).toMillis() }
 
 /**
  * What a child used today. [day] picks the limits and can lag behind the clock while the day is held.
  * [used] is null when it could not be measured. [front] is the app on screen, or null for Kids Zone or unknown.
  * [extra] is the extra time a parent gave today.
  */
-data class Spent(val child: String, val day: DayOfWeek, val used: Amounts?, val front: String?, val extra: Amounts = Amounts()) {
+data class Spent(val child: String, val day: LocalDate, val used: Amounts?, val front: String?, val extra: Amounts = Amounts()) {
     /** The same day after [time] more of the app on screen. */
     fun ahead(time: Long, profile: Profile): Spent {
         if (used == null || front == null) return this

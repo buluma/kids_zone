@@ -42,7 +42,7 @@ private fun Zone.screenEvents(from: Long, until: Long): List<ScreenEvent>? {
     }
 }
 
-private fun Zone.unmeasured(child: Profile) = Spent(child.id, ZonedDateTime.now().dayOfWeek, null, null)
+private fun Zone.unmeasured(child: Profile) = Spent(child.id, ZonedDateTime.now().toLocalDate(), null, null)
 
 /** What the child has used so far, or unmeasured when nobody has looked yet. */
 fun Zone.spentBy(child: Profile) = spent.value?.takeIf { it.child == child.id } ?: unmeasured(child)
