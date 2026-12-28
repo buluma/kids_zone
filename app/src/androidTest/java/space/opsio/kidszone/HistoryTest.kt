@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.util.regex.Pattern
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -73,7 +74,8 @@ class HistoryTest {
             val button = By.clickable(true).enabled(true).hasDescendant(By.text(text))
             requireNotNull(device.wait(Until.findObject(button), 20000)) { "No $text to press" }.click()
         }
-        fun pin(value: String) { device.wait(Until.findObject(By.clazz("android.widget.EditText")), 20000).text = value }
+        val field = By.clazz("android.widget.EditText").hasDescendant(By.text(Pattern.compile("Parent PIN|Confirm parent PIN")))
+        fun pin(value: String) { device.wait(Until.findObject(field), 20000).text = value }
         fun home() = zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             device.executeShellCommand("appops set ${zone.packageName} GET_USAGE_STATS allow")

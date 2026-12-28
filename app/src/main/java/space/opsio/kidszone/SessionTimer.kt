@@ -52,7 +52,7 @@ class SessionTimer : Service() {
                         if (state.managed) keepLocked(child)
                         val minutes = (left + 59_999) / 60_000
                         if (minutes != lastMinutes) {
-                            notices.notify(1, notice("timer", "$minutes min remaining"))
+                            notices.notify(1, notice("timer", "${duration(minutes * 60_000)} remaining"))
                             lastMinutes = minutes
                             zone.noteAccess()
                         }

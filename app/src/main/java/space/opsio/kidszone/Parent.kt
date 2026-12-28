@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -35,7 +36,7 @@ fun Parent(host: MainActivity) = with(host) {
     var start by remember { mutableStateOf<Profile?>(null) }
     var extra by remember { mutableStateOf<Profile?>(null) }
     var history by remember { mutableStateOf<Profile?>(null) }
-    var minutes by remember { mutableIntStateOf(15) }
+    var choice by remember { mutableStateOf(SessionChoice()) }
     var pin by remember { mutableStateOf("") }
     val prefs = state!!
     val log by zone.usage.collectAsState(UsageLog())
@@ -52,15 +53,18 @@ fun Parent(host: MainActivity) = with(host) {
     } else if (start != null) {
         val profile = start!!
         Panel("Time for ${profile.name}") {
-            Text("Session length in minutes")
-            Choices(listOf("1", "5", "15", "30", "60"), minutes.toString()) { minutes = it.toInt() }
+            SessionLength(host, choice) { choice = it }
             if (zone.owner.dedicated) Text("Managed Home will stay active until parent exit. This device should be dedicated to Kids Zone.")
             else Text("Supervised use only. Home, Recents, Assistant, notifications, split screen and links can leave Kids Zone. The timer locks this launcher only.")
             if (profile.rules.budgets.isNotEmpty() && !zone.usageAccess())
                 Text("Usage access is off, so apps with a daily limit stay closed. Turn it on under Device checks.")
             Field("Confirm parent PIN", pin, true, true) { pin = it }
-            Action("Start session", !busy && pin.isNotEmpty()) {
-                work { if (authenticate(pin, prefs.pin, PARENT)) begin(profile, minutes) }
+            Action("Start session", !busy && pin.isNotEmpty() && choice.length(ZonedDateTime.now()) != null) {
+                work {
+                    if (!authenticate(pin, prefs.pin, PARENT)) return@work
+                    val length = choice.length(ZonedDateTime.now())
+                    if (length == null) message = "That time has just passed. Choose another." else begin(profile, length)
+                }
             }
             TextButton({ start = null; pin = "" }) { Text("Cancel") }
         }
