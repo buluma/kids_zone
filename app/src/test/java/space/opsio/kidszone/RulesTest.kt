@@ -380,4 +380,32 @@ class RulesTest {
         assertEquals(budgets(Amounts(minutes(60))), rules.budgets)
         assertEquals(Rules(), limited(Amounts(apps = mapOf("paint" to 0L))).unapprove("paint").rules)
     }
+
+    // Extra time
+
+    @Test fun extraTimeReopensOnlyWhatItNames() {
+        val child = limited(Amounts(device = minutes(60), apps = mapOf("paint" to minutes(30), "maths" to minutes(30))))
+        val used = spent(Used(mapOf("paint" to minutes(30), "maths" to minutes(30)), device = minutes(60)))
+        val app = Amounts(apps = mapOf("paint" to minutes(10)))
+        assertEquals(emptySet<String>(), child.open(at(28, 16), used.copy(extra = app)))
+        assertEquals(setOf("paint"), child.open(at(28, 16), used.copy(extra = app + Amounts(device = minutes(5)))))
+        assertEquals(minutes(5), child.nextClosing(at(28, 16), used.copy(extra = app + Amounts(device = minutes(5)))))
+    }
+
+    @Test fun limitsTodayShowWhatIsLeft() {
+        val child = limited(Amounts(minutes(60), mapOf("Art" to minutes(40), "Gone" to minutes(5)), mapOf("paint" to minutes(30), "game" to minutes(5))))
+        val used = spent(Used(mapOf("paint" to minutes(30)), device = minutes(50))).copy(extra = Amounts(device = minutes(15)))
+        assertEquals(listOf(Limit(Reason.DEVICE_BUDGET, "", minutes(25)), Limit(Reason.CATEGORY_BUDGET, "Art", minutes(10)),
+            Limit(Reason.APP_BUDGET, "paint", 0)), child.limitsToday(used))
+        assertEquals(listOf(Limit(Reason.DEVICE_BUDGET, "", minutes(25))), child.limitsToday(used, "maths"))
+        assertEquals(3, child.limitsToday(used, "paint").size)
+        assertEquals(emptyList<Limit>(), child.copy(rules = child.rules.copy(unrestricted = everyDay)).limitsToday(used))
+    }
+
+    @Test fun chosenLimitsBecomeExtraTime() {
+        val chosen = listOf(Limit(Reason.DEVICE_BUDGET, "", 0), Limit(Reason.CATEGORY_BUDGET, "Art", 0), Limit(Reason.APP_BUDGET, "paint", 0))
+        assertEquals(Amounts(minutes(5), mapOf("Art" to minutes(5)), mapOf("paint" to minutes(5))), chosen.extra(minutes(5)))
+        assertEquals(Amounts(), emptyList<Limit>().extra(minutes(5)))
+        assertEquals(Amounts(apps = mapOf("paint" to 1L)), Amounts() + Amounts(apps = mapOf("paint" to 1L)))
+    }
 }

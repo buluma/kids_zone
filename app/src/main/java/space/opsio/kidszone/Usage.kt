@@ -66,9 +66,25 @@ data class UsageLog(
     val clock: Reading? = null,
     val held: Boolean = false,
     val mark: Mark? = null,
-    val children: Map<String, Map<String, Used>> = emptyMap()
+    val children: Map<String, Map<String, Used>> = emptyMap(),
+    val extras: Map<String, Map<String, Amounts>> = emptyMap()
 ) {
     fun used(child: String) = children[child]?.get(day?.date) ?: Used()
+    fun extra(child: String) = extras[child]?.get(day?.date) ?: Amounts()
+
+    /** Gives a child extra time for the current day. Call [at] first. */
+    fun give(child: String, extra: Amounts): UsageLog {
+        if (day == null) return this
+        val days = extras[child].orEmpty() + (day.date to extra(child) + extra)
+        return copy(extras = extras + (child to days.recent()))
+    }
+
+    fun takeBack(child: String): UsageLog {
+        val days = extras[child].orEmpty() - day?.date.orEmpty()
+        return copy(extras = if (days.isEmpty()) extras - child else extras + (child to days))
+    }
+
+    fun spent(child: Profile) = Spent(child.id, LocalDate.parse(day!!.date).dayOfWeek, used(child.id).amounts(child), null, extra(child.id))
 
     /**
      * Moves to a new day at local midnight. A manual clock change holds the current day until Android sets the
@@ -133,11 +149,15 @@ data class UsageLog(
         if (day == null || used == Used()) return this
         val days = children[child].orEmpty()
         val updated = days + (day.date to (days[day.date] ?: Used()) + used)
-        val kept = updated.keys.sorted().takeLast(DAYS_KEPT)
-        return copy(children = children + (child to updated.filterKeys { it in kept }))
+        return copy(children = children + (child to updated.recent()))
     }
 
-    fun forget(child: String) = copy(children = children - child, mark = mark?.takeIf { it.child != child })
+    private fun <T> Map<String, T>.recent(): Map<String, T> {
+        val kept = keys.sorted().takeLast(DAYS_KEPT)
+        return filterKeys { it in kept }
+    }
+
+    fun forget(child: String) = copy(children = children - child, extras = extras - child, mark = mark?.takeIf { it.child != child })
 }
 
 /** Starts a new log when the saved one is damaged, because parent controls and the session timer both read it. */

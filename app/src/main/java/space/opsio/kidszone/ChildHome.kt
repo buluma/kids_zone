@@ -39,6 +39,13 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
     val seconds = (left + 999) / 1000
     var destination by remember(child.id) { mutableStateOf<Profile?>(null) }
     var input by remember { mutableStateOf("") }
+    var finished by remember(child.id) { mutableStateOf<String?>(null) }
+    val spent by zone.spent.collectAsState()
+    val current = spent?.takeIf { it.child == child.id } ?: zone.spentBy(child)
+    finished?.let { pkg ->
+        ExtraTime(host, child, current, pkg, session) { finished = null }
+        return@with
+    }
     val other = destination
     if (other != null) {
         Panel("Switch profile") {
@@ -74,9 +81,8 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
     }
     val now = remember(seconds) { ZonedDateTime.now() }
     val clock = remember { android.text.format.DateFormat.getTimeFormat(host) }
-    val spent by zone.spent.collectAsState()
     fun decide(pkg: String, stamp: Long?, time: ZonedDateTime) =
-        child.decide(pkg, stamp, time, spent?.takeIf { it.child == child.id } ?: zone.spentBy(child), zone.left(session))
+        child.decide(pkg, stamp, time, current, zone.left(session))
     fun explain(decision: Decision) = decision.explain { clock.format(Date.from(it.toInstant())) }
     Box(Modifier.fillMaxSize().background(theme.copy(alpha = .08f))) {
         if (child.photos.isNotEmpty()) {
@@ -98,13 +104,16 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
             LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(visible, key = { it.pkg }) { item ->
-                    val current = decide(item.pkg, item.stamp, now)
-                    val closed = current.takeIf { !it.allowed }
-                    val limit = current.left?.takeIf { current.allowed && it < left - 1000 }
+                    val shown = decide(item.pkg, item.stamp, now)
+                    val closed = shown.takeIf { !it.allowed }
+                    val limit = shown.left?.takeIf { shown.allowed && it < left - 1000 }
                     Surface(onClick = {
                         val intent = packageManager.getLaunchIntentForPackage(item.pkg)
                         val decision = decide(item.pkg, zone.owner.stamp(item.pkg), ZonedDateTime.now())
-                        if (!decision.allowed) message = explain(decision)
+                        if (decision.reason in listOf(Reason.APP_BUDGET, Reason.CATEGORY_BUDGET, Reason.DEVICE_BUDGET)) {
+                            message = ""
+                            finished = item.pkg
+                        } else if (!decision.allowed) message = explain(decision)
                         else if (intent == null) message = "Ask a parent to review this app"
                         else try {
                             message = ""

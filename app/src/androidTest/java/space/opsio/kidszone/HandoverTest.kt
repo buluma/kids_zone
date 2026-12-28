@@ -42,13 +42,15 @@ class HandoverTest {
             assertTrue(device.wait(Until.hasObject(By.text("Clock")), 10000))
             assertFalse(device.hasObject(By.text("Calendar")))
             assertFalse(device.hasObject(By.text("Parent controls")))
+            val launched = SystemClock.elapsedRealtime()
             device.findObject(By.text("Clock")).click()
             assertTrue(device.wait(Until.hasObject(By.pkg("com.android.deskclock")), 10000))
-            val opened = SystemClock.elapsedRealtime()
+            val drawn = SystemClock.elapsedRealtime()
             kotlinx.coroutines.delay(6_000)
+            val shortest = SystemClock.elapsedRealtime() - drawn
             home()
             assertTrue(device.wait(Until.hasObject(By.text("Child 2")), 15000))
-            val shown = SystemClock.elapsedRealtime() - opened
+            val longest = SystemClock.elapsedRealtime() - launched
             device.wait(Until.findObject(By.text("Child 2")), 15000).click()
             val input = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)
             input.text = childPin
@@ -59,7 +61,8 @@ class HandoverTest {
             assertFalse(device.hasObject(By.text("Clock")))
             assertEquals(session.deadline, zone.settings.first().session!!.deadline)
             val used = zone.usage.first()
-            assertEquals(shown.toDouble(), used.used(first.id).apps.getValue("com.android.deskclock").toDouble(), 4_000.0)
+            val time = used.used(first.id).apps.getValue("com.android.deskclock")
+            assertTrue("$time not in $shortest..$longest", time in shortest - 500..longest + 500)
             assertEquals(emptyMap<String, Long>(), used.used(second.id).apps)
             device.findObject(By.text("Calendar")).click()
             assertTrue(device.wait(Until.hasObject(By.pkg("com.android.calendar")), 10000))
