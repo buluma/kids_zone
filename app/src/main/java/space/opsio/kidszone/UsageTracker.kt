@@ -6,6 +6,7 @@ import android.app.usage.UsageStatsManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings.Global
+import android.util.Log
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -43,7 +44,9 @@ private fun Zone.screenEvents(from: Long, until: Long): List<ScreenEvent>? {
 class UsageTracker(private val zone: Zone, private val session: Session, private val child: Profile) {
     private var next = 0L
 
-    suspend fun start() {
+    private suspend fun attempt(block: suspend () -> Unit) = optional({ Log.e(TAG, diagnostics(it)) }, block)
+
+    suspend fun start() = attempt {
         zone.changeUsage { it.begin(session.id, session.deadline, zone.reading()) }
     }
 
@@ -52,10 +55,10 @@ class UsageTracker(private val zone: Zone, private val session: Session, private
         val elapsed = SystemClock.elapsedRealtime()
         if (elapsed < next) return
         next = elapsed + 15_000
-        save(zone.reading().earlier(5_000))
+        attempt { save(zone.reading().earlier(5_000)) }
     }
 
-    suspend fun finish() = withContext(NonCancellable) { save(zone.reading()) }
+    suspend fun finish() = withContext(NonCancellable) { attempt { save(zone.reading()) } }
 
     private suspend fun save(now: Reading) = withContext(Dispatchers.IO) {
         // A delayed restart must not count what happens after the session.

@@ -60,18 +60,19 @@ class SessionTimer : Service() {
                         usage?.check()
                         delay(minOf(left, 1000L))
                     }
+                    cancelAlarms(this@SessionTimer)
+                    // An emergency dialer must stay available across the deadline.
+                    // Returning to Home reapplies the expired policy in onResume.
+                    if (state.managed && zone.owner.dedicated && !zone.owner.emergencyActive) {
+                        zone.owner.restrict(null)
+                        showHome()
+                    }
+                    notices.notify(3, notice("warning", "Time is up"))
+                    stopSelf()
                 } finally {
+                    // Runs last so measuring never delays closing the child's apps.
                     usage?.finish()
                 }
-                cancelAlarms(this@SessionTimer)
-                // An emergency dialer must stay available across the deadline.
-                // Returning to Home reapplies the expired policy in onResume.
-                if (state.managed && zone.owner.dedicated && !zone.owner.emergencyActive) {
-                    zone.owner.restrict(null)
-                    showHome()
-                }
-                notices.notify(3, notice("warning", "Time is up"))
-                stopSelf()
             }
         }
     }

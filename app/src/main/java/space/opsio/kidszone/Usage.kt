@@ -4,7 +4,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** The device clock at one moment. [automatic] means Android sets the time from the network. */
 @Serializable
@@ -124,4 +126,21 @@ data class UsageLog(
     }
 
     fun forget(child: String) = copy(children = children - child, mark = mark?.takeIf { it.child != child })
+}
+
+/** Starts a new log when the saved one is damaged, because parent controls and the session timer both read it. */
+fun readUsage(saved: String?, report: (Exception) -> Unit): UsageLog = try {
+    saved?.let { Json.decodeFromString<UsageLog>(it) } ?: UsageLog()
+} catch (e: IllegalArgumentException) {
+    report(e)
+    UsageLog()
+}
+
+/** Runs work the session can do without. A failure here must not stop the timer that enforces the rules. */
+suspend fun optional(report: (Exception) -> Unit, block: suspend () -> Unit) = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    report(e)
 }

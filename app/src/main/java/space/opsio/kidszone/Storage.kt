@@ -4,12 +4,17 @@ import android.app.Application
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings.Global
+import android.util.Log
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import java.io.IOException
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,7 +44,10 @@ abstract class Profiles : RoomDatabase() {
 
 private val Context.preferences by preferencesDataStore("parent")
 // Kept apart from settings because every settings change restarts the session timer.
-private val Context.usageStore by preferencesDataStore("usage")
+private val Context.usageStore by preferencesDataStore("usage", ReplaceFileCorruptionHandler {
+    Log.e(TAG, diagnostics(it))
+    emptyPreferences()
+})
 private val key = stringPreferencesKey("settings")
 private val usageKey = stringPreferencesKey("log")
 private val photoName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -47,13 +55,19 @@ private val photoName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 class Zone : Application() {
     private val db by lazy { Room.databaseBuilder(this, Profiles::class.java, "profiles").build().children() }
     val settings by lazy { preferences.data.map { it[key]?.let { value -> Json.decodeFromString<Settings>(value) } ?: Settings() } }
-    val usage by lazy { usageStore.data.map { it[usageKey]?.let { value -> Json.decodeFromString<UsageLog>(value) } ?: UsageLog() } }
+    private fun usageLog(saved: String?) = readUsage(saved) { Log.e(TAG, diagnostics(it)) }
+    val usage by lazy {
+        usageStore.data.catch {
+            if (it !is IOException) throw it
+            Log.e(TAG, diagnostics(it))
+            emit(emptyPreferences())
+        }.map { usageLog(it[usageKey]) }
+    }
     val owner by lazy { Device(this) }
 
     suspend fun changeUsage(update: (UsageLog) -> UsageLog) {
         usageStore.edit { store ->
-            val previous = store[usageKey]?.let { Json.decodeFromString<UsageLog>(it) } ?: UsageLog()
-            store[usageKey] = Json.encodeToString(update(previous))
+            store[usageKey] = Json.encodeToString(update(usageLog(store[usageKey])))
         }
     }
 

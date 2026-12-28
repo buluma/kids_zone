@@ -2,6 +2,8 @@ package space.opsio.kidszone
 
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -181,5 +183,28 @@ class UsageTest {
         }
         assertEquals(31, log.children["ada"]!!.size)
         assertEquals("2027-02-05", log.children["ada"]!!.keys.max())
+    }
+
+    // Measuring must never stop the session timer
+
+    @Test fun damagedLogStartsAgain() {
+        var reported: Exception? = null
+        assertEquals(UsageLog(), readUsage("""{"day":""") { reported = it })
+        assertNotNull(reported)
+        assertEquals(UsageLog(), readUsage(null) { fail() })
+        val log = begin()
+        assertEquals(log, readUsage(Json.encodeToString(log)) { fail() })
+    }
+
+    @Test fun measuringFailuresAreReportedAndSkipped() = runBlocking {
+        val reported = mutableListOf<Exception>()
+        optional(reported::add) { throw SecurityException() }
+        assertTrue(reported.single() is SecurityException)
+    }
+
+    @Test fun cancellationStillStopsMeasuring() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking { optional({ fail() }) { throw CancellationException() } }
+        }
     }
 }
