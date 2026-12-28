@@ -54,6 +54,7 @@ class SessionTimer : Service() {
                         if (minutes != lastMinutes) {
                             notices.notify(1, notice("timer", "$minutes min remaining"))
                             lastMinutes = minutes
+                            zone.noteAccess()
                         }
                         if (left <= 60_000 && !warned) {
                             notices.notify(2, notice("warning", "One minute left"))
@@ -75,6 +76,7 @@ class SessionTimer : Service() {
                         showHome()
                     }
                     notices.notify(3, notice("warning", "Time is up"))
+                    zone.noteEnd(session)
                 } finally {
                     // Runs last so measuring never delays closing the child's apps.
                     usage?.finish()
@@ -101,7 +103,10 @@ class SessionTimer : Service() {
             nextGuard = elapsed + 5_000
             setAlarm(GUARD, elapsed + 10_000, AlarmManager.ELAPSED_REALTIME)
         }
-        if (zone.owner.dedicated && !zone.owner.locked && !zone.atHome && !zone.owner.emergencyOpen(child)) showHome()
+        if (zone.owner.dedicated && !zone.owner.locked && !zone.atHome && !zone.owner.emergencyOpen(child)) {
+            zone.note(child?.id, LockRestored, zone.eachMinute("lock"))
+            showHome()
+        }
     }
 
     private fun showHome() = startActivity(Intent(this, MainActivity::class.java)
@@ -128,6 +133,9 @@ class SessionTimer : Service() {
                     zone.owner.followRules(child)
                     // Without measuring, the app on screen is unknown and may be one that closed.
                     if (closed.isNotEmpty() && spent.used == null) leaveApp()
+                }
+                closed.groupBy { reason(it, now, spent).let { why -> why.reason to why.window } }.forEach { (why, apps) ->
+                    zone.note(child.id, AppsClosed(apps.toSet(), why.first, why.second))
                 }
                 closed.shownFirst()?.let { reason(it, now, spent).notice(zone.owner.label(it)) }?.let {
                     notices.cancel(4)

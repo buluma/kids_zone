@@ -10,10 +10,12 @@ private fun Limit.name(apps: List<Installed>) = when (reason) {
     else -> apps.find { it.pkg == key }?.label ?: key
 }
 
-/** Today's extra time in words, or null without any. */
-fun Amounts.describe(apps: List<Installed>): String? = (listOfNotNull(device?.let { "All screen time" to it }) +
+/** Extra time in words, or null without any. */
+fun Amounts.describe(apps: List<Installed>) = describe { pkg -> apps.find { it.pkg == pkg }?.label ?: pkg }
+
+fun Amounts.describe(label: (String) -> String): String? = (listOfNotNull(device?.let { "All screen time" to it }) +
     categories.map { "${it.key} apps" to it.value } +
-    this.apps.map { (pkg, time) -> (apps.find { it.pkg == pkg }?.label ?: pkg) to time })
+    this.apps.map { (pkg, time) -> label(pkg) to time })
     .joinToString { (name, time) -> "$name ${duration(time)}" }.ifEmpty { null }
 
 /**
@@ -38,11 +40,12 @@ fun ExtraTime(host: MainActivity, child: Profile, spent: Spent, pkg: String?, se
         Choices(listOf("5", "10", "15", "30", "60"), minutes.toString()) { minutes = it.toInt() }
         spent.extra.describe(apps)?.let { Text("Given today • $it", fontWeight = FontWeight.Bold) }
         Field("Confirm parent PIN", pin, true, true) { pin = it }
-        fun change(result: String, update: (UsageLog) -> UsageLog) = work {
+        fun change(result: String, what: Happening, update: (UsageLog) -> UsageLog) = work {
             val allowed = authenticate(pin, state!!.pin, PARENT)
             pin = ""
             if (!allowed) return@work
             zone.changeUsage { update(it.at(zone.reading())) }
+            zone.note(child.id, what)
             if (session != null) zone.measure(child, session)
             message = result
             done()
@@ -50,10 +53,10 @@ fun ExtraTime(host: MainActivity, child: Profile, spent: Spent, pkg: String?, se
         val ready = !busy && pin.isNotEmpty()
         Action("Add $minutes min", ready && chosen.isNotEmpty()) {
             val extra = limits.filter { it.reason to it.key in chosen }.extra(minutes * 60_000L)
-            change("$minutes minutes added for today") { it.give(child.id, extra) }
+            change("$minutes minutes added for today", ExtraGiven(extra, session != null)) { it.give(child.id, extra) }
         }
         if (pkg == null && spent.extra != Amounts()) TextButton({
-            change("Extra time removed") { it.takeBack(child.id) }
+            change("Extra time removed", ExtraRemoved) { it.takeBack(child.id) }
         }, enabled = ready) { Text("Remove today's extra time") }
         TextButton({ done() }) { Text("Cancel") }
     }

@@ -131,6 +131,70 @@ class UsageTest {
         assertNull(log.mark)
     }
 
+    // Finished uses of an app, for the history
+
+    private fun UsageLog.uses() = finished.map { it.pkg to it.time }
+
+    @Test fun eachUseOfAnAppIsKeptOnce() {
+        val events = listOf(opened(10 * second, "paint/Main"), closed(40 * second, "paint/Main"), opened(40 * second, "$own/Main"),
+            opened(50 * second, "browser/Main"))
+        val once = begin().follow(events, start.after(minute)).close()
+        assertEquals(listOf("paint" to 30 * second, "browser" to 10 * second), once.uses())
+        assertEquals(listOf(true, false), once.finished.map { it.approved })
+        assertEquals(start.after(10 * second), once.finished.first().start)
+        val steps = (1L..12L).fold(begin()) { log, step -> log.follow(events, start.after(step * 5 * second)) }.close()
+        assertEquals(once.finished, steps.finished)
+        assertEquals(steps, steps.close())
+    }
+
+    @Test fun usesAddUpToTheDailyTotal() {
+        val events = listOf(opened(0, "paint/Main"), screen(10 * second, false), screen(40 * second, true),
+            opened(45 * second, "maths/Main"), opened(50 * second, "paint/Main"))
+        val log = begin().follow(events, start.after(minute)).close()
+        assertEquals(listOf("paint" to 10 * second, "paint" to 5 * second, "maths" to 5 * second, "paint" to 10 * second), log.uses())
+        assertEquals(log.today().apps, log.finished.groupBy { it.pkg }.mapValues { (_, uses) -> uses.sumOf { it.time } })
+    }
+
+    @Test fun movingBetweenScreensOfAnAppIsOneUse() {
+        val events = listOf(opened(0, "paint/Main"), closed(10 * second, "paint/Main"), opened(10 * second + 200, "paint/Canvas"))
+        assertEquals(listOf("paint" to minute - 200), begin().follow(events, start.after(minute)).close().uses())
+    }
+
+    @Test fun aRestartContinuesTheSameUse() {
+        val saved = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second))
+        assertEquals(emptyList<Stretch>(), saved.finished)
+        val loaded = Json.decodeFromString<UsageLog>(Json.encodeToString(saved)).begin("ada", hour, start.after(40 * second))
+        assertEquals(listOf("paint" to minute), loaded.follow(emptyList(), start.after(minute)).close().uses())
+    }
+
+    @Test fun anotherSessionEndsTheOpenUse() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second)).begin("zuri", hour, start.after(20 * second))
+        assertEquals(listOf("ada" to "paint"), log.finished.map { it.child to it.pkg })
+    }
+
+    @Test fun aUsePastMidnightIsSplitLikeTheTotals() {
+        val late = reading(28, 23, 59)
+        fun step(log: UsageLog, time: Long) = log.follow(emptyList(), late.after(time))
+        val open = UsageLog().begin("ada", hour, late, Screen(front = "paint/Main"))
+        val log = step(step(step(open, 30 * second), minute), 90 * second).close()
+        assertEquals(listOf("2026-12-28" to minute, "2026-12-29" to 30 * second), log.finished.map { it.day to it.time })
+        log.finished.forEach { assertEquals(it.time, log.children["ada"]!![it.day]!!.apps["paint"]) }
+    }
+
+    @Test fun lostEvidenceEndsAUse() {
+        val open = begin().follow(listOf(opened(0, "paint/Main")), start.after(10 * second))
+        assertEquals(listOf("paint" to 10 * second), open.follow(null, start.after(40 * second)).uses())
+        val jumped = start.after(20 * second).let { it.copy(wall = it.wall + 5 * hour) }
+        val unsure = open.follow(emptyList(), jumped).follow(emptyList(), jumped.after(10 * second))
+        assertEquals(listOf("paint" to 20 * second), unsure.uses())
+    }
+
+    @Test fun removingAChildRemovesTheirUses() {
+        val log = begin().follow(listOf(opened(0, "paint/Main")), start.after(minute)).close()
+        assertEquals(emptyList<Stretch>(), log.forget("ada").finished)
+        assertEquals(1, log.forget("zuri").finished.size)
+    }
+
     // The daily reset
 
     private val evening = reading(28, 20)

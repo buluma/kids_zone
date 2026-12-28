@@ -2,7 +2,6 @@ package space.opsio.kidszone
 
 import android.content.Intent
 import android.os.Bundle
-import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -67,6 +66,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         zone.atHome = true
+        zone.noteAccess()
         refresh?.cancel()
         refresh = lifecycleScope.launch {
             val settings = zone.settings.first()
@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, diagnostics(e))
+                zone.report(e)
                 message = failureMessage(e)
             } finally {
                 if (initial != generation) page = "locked"
@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
     }
 
     suspend fun endSession() {
+        state?.session?.let(zone::noteEnd)
         update { it.copy(session = null, managed = false) }
         stopService(Intent(this, SessionTimer::class.java))
         SessionTimer.cancelAlarms(this)

@@ -6,7 +6,6 @@ import android.app.usage.UsageStatsManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings.Global
-import android.util.Log
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
@@ -51,7 +50,7 @@ fun Zone.spentBy(child: Profile) = spent.value?.takeIf { it.child == child.id } 
 private fun Zone.ignored(child: Profile) = owner.phonePackages() - child.apps.keys + packageName
 
 /** Starts measuring while Kids Zone itself is on screen. */
-suspend fun Zone.beginUsage(session: Session, screen: Screen = Screen()) = optional({ Log.e(TAG, diagnostics(it)) }) {
+suspend fun Zone.beginUsage(session: Session, screen: Screen = Screen()) = optional(::report) {
     changeUsage { it.begin(session.id, session.deadline, reading(), screen) }
 }
 
@@ -84,7 +83,7 @@ suspend fun Zone.measure(child: Profile, session: Session) {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        if (before?.used != null) Log.e(TAG, diagnostics(e))
+        if (before?.used != null) report(e)
         unmeasured(child)
     }
 }
@@ -93,7 +92,7 @@ suspend fun Zone.measure(child: Profile, session: Session) {
 class UsageTracker(private val zone: Zone, private val session: Session, private val child: Profile) {
     private var next = 0L
 
-    private suspend fun attempt(block: suspend () -> Unit) = optional({ Log.e(TAG, diagnostics(it)) }, block)
+    private suspend fun attempt(block: suspend () -> Unit) = optional(zone::report, block)
 
     /** A missing checkpoint can mean the session is already running with any app on screen. */
     suspend fun start() = attempt {
@@ -108,10 +107,17 @@ class UsageTracker(private val zone: Zone, private val session: Session, private
         attempt {
             start()
             save(zone.reading().earlier(5_000))
+            zone.recordUses()
         }
     }
 
-    suspend fun finish() = withContext(NonCancellable) { attempt { save(zone.reading()) } }
+    suspend fun finish() = withContext(NonCancellable) {
+        attempt { save(zone.reading()) }
+        attempt {
+            zone.changeUsage { if (it.mark?.measures(session) == true) it.close() else it }
+            zone.recordUses()
+        }
+    }
 
     private suspend fun save(now: Reading) = withContext(Dispatchers.IO) {
         // A delayed restart must not count what happens after the session.
