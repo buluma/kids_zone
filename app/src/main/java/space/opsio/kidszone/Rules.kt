@@ -127,6 +127,7 @@ data class Rules(
      * [sessionLeft] is null without a session timer. [used] covers today and is null when usage access is lost.
      * [bonus] holds today's bonus and rollover time, and raises only the budgets it names.
      * [day] picks the budgets and differs from [now] while a clock change holds the day.
+     * [held] means the clock was changed by hand, so its date cannot switch weekly times off.
      */
     fun decide(
         profile: Profile,
@@ -135,7 +136,8 @@ data class Rules(
         sessionLeft: Long?,
         used: Amounts?,
         bonus: Amounts = Amounts(),
-        day: LocalDate = now.toLocalDate()
+        day: LocalDate = now.toLocalDate(),
+        held: Boolean = false
     ): Decision {
         if (target !is Target.App) return Decision(Reason.ALLOWED, null)
         val pkg = target.pkg
@@ -143,12 +145,14 @@ data class Rules(
         if (pkg in blocked) return Decision(Reason.BLOCKED, 0)
 
         val closed = windows.filter { pkg !in it.apps }
+        val trusted = !held && now.toLocalDate() >= day
         closed.forEach { window ->
-            activeUntil(window, now)?.let { return Decision(Reason.WINDOW, 0, window.name, it) }
+            activeUntil(window, now, trusted)?.let { return Decision(Reason.WINDOW, 0, window.name, it) }
         }
         if (sessionLeft != null && sessionLeft <= 0) return Decision(Reason.SESSION, 0)
 
-        val limits = limits(day)
+        // Without a trusted day or measured use, a special date must not lift the limits.
+        val limits = limits(day, special = !held || used != null)
         val category = profile.groups[pkg].orEmpty()
         val spent = used ?: Amounts()
         val remaining = listOfNotNull(
@@ -160,35 +164,35 @@ data class Rules(
         val shortest = remaining.minByOrNull { it.second }
         if (shortest != null && shortest.second == 0L) return Decision(shortest.first, 0)
 
-        val nextWindow = closed.mapNotNull { nextStart(it, now) }.minOrNull()
+        val nextWindow = closed.mapNotNull { nextStart(it, now, trusted) }.minOrNull()
         return Decision(Reason.ALLOWED, listOfNotNull(shortest?.second, sessionLeft, nextWindow).minOrNull())
     }
 
     /** The special date for a day. When several match, the one that starts last wins, then the one listed last. */
     fun specialDate(day: LocalDate) = dates.filter { day >= it.first && day <= it.last }.sortedBy { it.first }.lastOrNull()
 
-    fun limits(day: LocalDate): Amounts {
-        val special = specialDate(day)
-        val weekday = special?.limitsLike ?: day.dayOfWeek
-        return if (special?.unrestricted == true || weekday in unrestricted) Amounts() else budgets[weekday] ?: Amounts()
+    fun limits(day: LocalDate, special: Boolean = true): Amounts {
+        val date = if (special) specialDate(day) else null
+        val weekday = date?.limitsLike ?: day.dayOfWeek
+        return if (date?.unrestricted == true || weekday in unrestricted) Amounts() else budgets[weekday] ?: Amounts()
     }
 
     fun withoutWindow(id: String) = copy(windows = windows.filter { it.id != id },
         dates = dates.map { it.copy(skipped = it.skipped - id) })
 
     /** Starts and ends from yesterday, which may still be running, to the same weekday next week. */
-    private fun occurrences(window: Window, now: ZonedDateTime) = (-1L..7L).asSequence()
+    private fun occurrences(window: Window, now: ZonedDateTime, trusted: Boolean) = (-1L..7L).asSequence()
         .map { now.toLocalDate().plusDays(it) }
-        .filter { it.dayOfWeek in window.days && specialDate(it)?.skipped?.contains(window.id) != true }
+        .filter { it.dayOfWeek in window.days && !(trusted && specialDate(it)?.skipped?.contains(window.id) == true) }
         .map { day ->
             val lastDay = if (window.end > window.start) day else day.plusDays(1)
             day.atTime(window.start).atZone(now.zone) to lastDay.atTime(window.end).atZone(now.zone)
         }
 
-    private fun activeUntil(window: Window, now: ZonedDateTime) = occurrences(window, now)
+    private fun activeUntil(window: Window, now: ZonedDateTime, trusted: Boolean) = occurrences(window, now, trusted)
         .firstOrNull { (from, until) -> !now.isBefore(from) && now.isBefore(until) }?.second
 
-    private fun nextStart(window: Window, now: ZonedDateTime) = occurrences(window, now)
+    private fun nextStart(window: Window, now: ZonedDateTime, trusted: Boolean) = occurrences(window, now, trusted)
         .firstOrNull { (from, _) -> from.isAfter(now) }?.let { (from, _) -> Duration.between(now, from).toMillis() }
 
     private fun left(reason: Reason, limit: Long?, bonus: Long?, used: Long?) =
@@ -198,9 +202,10 @@ data class Rules(
 /**
  * What a child used today. [day] picks the limits and can lag behind the clock while the day is held.
  * [used] is null when it could not be measured. [front] is the app on screen, or null for Kids Zone or unknown.
- * [extra] is the extra time a parent gave today.
+ * [extra] is the extra time a parent gave today. [held] is true when the clock cannot be trusted.
  */
-data class Spent(val child: String, val day: LocalDate, val used: Amounts?, val front: String?, val extra: Amounts = Amounts()) {
+data class Spent(val child: String, val day: LocalDate, val used: Amounts?, val front: String?, val extra: Amounts = Amounts(),
+    val held: Boolean = false) {
     /** The same day after [time] more of the app on screen. */
     fun ahead(time: Long, profile: Profile): Spent {
         if (used == null || front == null) return this
@@ -216,7 +221,7 @@ fun Used.amounts(profile: Profile) = Amounts(device, apps.entries
     .groupingBy { profile.groups.getValue(it.key) }.fold(0L) { sum, app -> sum + app.value }, apps)
 
 fun Profile.decide(pkg: String, installed: Long?, now: ZonedDateTime, spent: Spent, sessionLeft: Long? = null) =
-    rules.decide(this, Target.App(pkg, installed), now, sessionLeft, spent.used, spent.extra, spent.day)
+    rules.decide(this, Target.App(pkg, installed), now, sessionLeft, spent.used, spent.extra, spent.day, spent.held)
 
 private fun Profile.decide(pkg: String, now: ZonedDateTime, spent: Spent) = decide(pkg, apps[pkg], now, spent)
 

@@ -467,6 +467,31 @@ class RulesTest {
         assertEquals(emptySet<String>(), child.open(at(29, 16), spent(used, day = 29)))
     }
 
+    @Test fun movingTheClockToAHolidayDoesNotSwitchTimesOff() {
+        val child = ada.copy(rules = Rules(windows = listOf(school.copy(days = everyDay)), dates = listOf(holiday)))
+        val ordinary = spent(Used(), day = 27)
+        assertEquals(emptySet<String>(), child.open(at(28, 9), ordinary.copy(held = true)) - "maths")
+        assertEquals("School", child.decide("paint", 10, at(28, 9), ordinary.copy(held = true)).window)
+        assertTrue(child.decide("paint", 10, at(28, 9), spent(Used())).allowed)
+    }
+
+    @Test fun aClockBehindTheMeasuredDayDoesNotSwitchTimesOff() {
+        val child = ada.copy(rules = Rules(windows = listOf(school.copy(days = everyDay)), dates = listOf(holiday)))
+        assertEquals("School", child.decide("paint", 10, at(30, 9), spent(Used(), day = 31)).window)
+    }
+
+    @Test fun aSwitchedOffNightStaysOffWhileMidnightPasses() {
+        val child = ada.copy(rules = Rules(windows = listOf(bedtime), dates = listOf(SpecialDate("Party", date(30), date(30), setOf(bedtime.id)))))
+        assertTrue(child.decide("paint", 10, at(31, 0), spent(Used(), day = 30)).allowed)
+    }
+
+    @Test fun anUntrustedDateNeverLiftsLimitsWithoutMeasuring() {
+        val child = ada.copy(rules = Rules(budgets = budgets(Amounts(minutes(30))), dates = listOf(holiday.copy(unrestricted = true))))
+        assertTrue(child.decide("paint", 10, at(28, 16), unmeasured).allowed)
+        assertEquals(Reason.USAGE_UNKNOWN, child.decide("paint", 10, at(28, 16), unmeasured.copy(held = true)).reason)
+        assertTrue(child.decide("paint", 10, at(29, 16), spent(Used()).copy(held = true)).allowed)
+    }
+
     @Test fun removingATimeCleansUpSpecialDates() {
         val rules = Rules(windows = listOf(school, bedtime), dates = listOf(holiday.copy(skipped = setOf(school.id, bedtime.id))))
         val left = rules.withoutWindow(school.id)

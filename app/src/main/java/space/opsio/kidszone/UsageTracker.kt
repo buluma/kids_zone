@@ -42,10 +42,12 @@ private fun Zone.screenEvents(from: Long, until: Long): List<ScreenEvent>? {
     }
 }
 
-private fun Zone.unmeasured(child: Profile) = Spent(child.id, ZonedDateTime.now().toLocalDate(), null, null)
+/** Used when the usage log could not say which day it is. Keeps the last known day and does not trust the clock. */
+private fun Zone.unknown(child: Profile) =
+    Spent(child.id, spent.value?.day ?: ZonedDateTime.now().toLocalDate(), null, null, held = true)
 
 /** What the child has used so far, or unmeasured when nobody has looked yet. */
-fun Zone.spentBy(child: Profile) = spent.value?.takeIf { it.child == child.id } ?: unmeasured(child)
+fun Zone.spentBy(child: Profile) = spent.value?.takeIf { it.child == child.id } ?: unknown(child)
 
 /** Apps whose time never counts for this child. */
 private fun Zone.ignored(child: Profile) = owner.phonePackages() - child.apps.keys + packageName
@@ -73,11 +75,11 @@ suspend fun Zone.measure(child: Profile, session: Session) {
             val log = usage.first()
             val now = reading()
             val events = log.mark?.takeIf { it.measures(session) }?.let { screenEvents(it.at.wall, now.wall) }
-            if (events == null) return@withContext unmeasured(child)
+            if (events == null) return@withContext log.at(now).unmeasured(child.id)
             val ignored = ignored(child)
             val live = log.follow(events, now, ignored, child.apps.keys).let { if (atHome) it.atHome() else it }
             val screen = live.mark!!.screen
-            if (!screen.known) return@withContext unmeasured(child)
+            if (!screen.known) return@withContext live.unmeasured(child.id)
             val front = screen.takeIf { it.on }?.front?.substringBefore('/')
             live.spent(child).copy(front = front?.takeIf { it.isNotEmpty() && it !in ignored })
         }
@@ -85,7 +87,7 @@ suspend fun Zone.measure(child: Profile, session: Session) {
         throw e
     } catch (e: Exception) {
         if (before?.used != null) Log.e(TAG, diagnostics(e))
-        unmeasured(child)
+        unknown(child)
     }
 }
 

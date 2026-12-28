@@ -213,6 +213,16 @@ class UsageTest {
         assertEquals("2027-02-05", log.children["ada"]!!.keys.max())
     }
 
+    @Test fun unmeasuredTimeKeepsTheHeldDay() {
+        val held = UsageLog().at(evening).at(evening.copy(wall = evening.wall + 5 * hour))
+        val spent = held.unmeasured("ada")
+        assertEquals("2026-12-28", spent.day.toString())
+        assertTrue(spent.held)
+        assertNull(spent.used)
+        assertFalse(UsageLog().at(evening).unmeasured("ada").held)
+        assertTrue(held.spent(Profile(id = "ada", name = "Ada")).held)
+    }
+
     // Extra time
 
     private val quarter = Amounts(device = 15 * minute, apps = mapOf("paint" to 15 * minute))
