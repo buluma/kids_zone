@@ -2,14 +2,25 @@ package space.opsio.kidszone
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.*
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+
+/** A new PIN and recovery code that take effect only after the parent confirms storing the code. */
+class Issued(val code: String, val pin: String, val recovery: String)
+
+/** Survives rotation. Never written to disk because it holds the readable recovery code. */
+class Unconfirmed : ViewModel() {
+    var issued by mutableStateOf<Issued?>(null)
+}
 
 class MainActivity : ComponentActivity() {
     val zone get() = application as Zone
@@ -23,7 +34,7 @@ class MainActivity : ComponentActivity() {
     var operation = ""
     var photoId = ""
     var pick: (String) -> Unit = {}
-    var code by mutableStateOf("")
+    val unconfirmed by viewModels<Unconfirmed>()
     var generation by mutableIntStateOf(0)
     private var refresh: Job? = null
     private var activeWork: Job? = null
@@ -32,7 +43,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        savedInstanceState?.let {
+            operation = it.getString("operation").orEmpty()
+            photoId = it.getString("photoId").orEmpty()
+            file = it.getString("file")?.let(android.net.Uri::parse)
+        }
         setContent { Launcher(this) }
+    }
+
+    // The file picker can outlive this activity, so its result needs the request that opened it.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("operation", operation)
+        outState.putString("photoId", photoId)
+        outState.putString("file", file?.toString())
     }
 
     override fun onResume() {
@@ -59,8 +83,11 @@ class MainActivity : ComponentActivity() {
         refresh?.cancel()
         generation++
         page = "locked"
-        code = ""
         message = ""
+        if (!isChangingConfigurations && unconfirmed.issued != null) {
+            unconfirmed.issued = null
+            message = "PIN not saved because the recovery code was not confirmed. Try again."
+        }
     }
 
     fun work(block: suspend MainActivity.() -> Unit) {
@@ -74,12 +101,10 @@ class MainActivity : ComponentActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = "Could not complete this action. Check permissions, file or passphrase."
+                Log.e(TAG, diagnostics(e))
+                message = failureMessage(e)
             } finally {
-                if (initial != generation) {
-                    page = "locked"
-                    code = ""
-                }
+                if (initial != generation) page = "locked"
                 busy = false
             }
         }
@@ -89,10 +114,10 @@ class MainActivity : ComponentActivity() {
         state = zone.change(change)
     }
 
-    suspend fun authenticate(input: String, hash: String): Boolean {
-        val ok = withContext(Dispatchers.Default) { zone.verify(input, hash) }
+    suspend fun authenticate(input: String, hash: String, credential: String): Boolean {
+        val ok = withContext(Dispatchers.Default) { zone.verify(input, hash, credential) }
         state = zone.settings.first()
-        if (!ok) message = if (state!!.failures.allowed(System.currentTimeMillis()))
+        if (!ok) message = if (zone.allowed(state!!.attempts(credential)))
             "Incorrect code. Try again." else "Too many attempts. Wait two minutes."
         return ok
     }
@@ -104,7 +129,8 @@ class MainActivity : ComponentActivity() {
     suspend fun endSession() {
         update { it.copy(session = null, managed = false) }
         stopService(Intent(this, SessionTimer::class.java))
-        zone.owner.release()
+        SessionTimer.cancelAlarms(this)
+        devicePolicy { zone.owner.release() }
         page = "parent"
     }
 }

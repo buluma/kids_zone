@@ -8,8 +8,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -36,6 +39,7 @@ abstract class Profiles : RoomDatabase() {
 
 private val Context.preferences by preferencesDataStore("parent")
 private val key = stringPreferencesKey("settings")
+private val photoName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 class Zone : Application() {
     private val db by lazy { Room.databaseBuilder(this, Profiles::class.java, "profiles").build().children() }
@@ -52,16 +56,39 @@ class Zone : Application() {
 
     suspend fun profiles() = db.all().map { Json.decodeFromString<Profile>(it.data) }
     suspend fun save(profiles: List<Profile>) = db.save(profiles.map { Child(it.id, Json.encodeToString(it)) })
-    suspend fun remove(id: String) = db.remove(id)
+    suspend fun remove(id: String) {
+        db.remove(id)
+        change { it.withAttempts(id, Attempts()) }
+    }
     fun boot() = Global.getInt(contentResolver, Global.BOOT_COUNT, -1)
     fun left(session: Session) = session.remaining(boot(), SystemClock.elapsedRealtime())
 
+    private val photoChanges = kotlinx.coroutines.sync.Mutex()
+
+    /** Runs a change that may add or drop wallpapers, then deletes photo files no profile uses, even on failure. */
+    suspend fun <T> changePhotos(block: suspend () -> T): T = photoChanges.withLock {
+        try {
+            block()
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                val used = profiles().flatMap { it.photos }.toSet()
+                filesDir.listFiles { file -> file.isFile && photoName.matches(file.name) && file.name !in used }
+                    ?.forEach { it.delete() }
+            }
+        }
+    }
+
     private val verification = kotlinx.coroutines.sync.Mutex()
 
-    suspend fun verify(input: String, expected: String): Boolean = verification.withLock {
-        if (expected.isEmpty() || !settings.first().failures.allowed(System.currentTimeMillis())) return@withLock false
+    fun allowed(attempts: Attempts) = attempts.allowed(boot(), SystemClock.elapsedRealtime())
+
+    suspend fun verify(input: String, expected: String, credential: String): Boolean = verification.withLock {
+        if (expected.isEmpty() || !allowed(settings.first().attempts(credential))) return@withLock false
         val success = Secrets.matches(input, expected)
-        change { it.copy(failures = if (success) Attempts() else it.failures.fail(System.currentTimeMillis())) }
+        change {
+            it.withAttempts(credential, if (success) Attempts()
+                else it.attempts(credential).fail(boot(), SystemClock.elapsedRealtime()))
+        }
         success
     }
 }

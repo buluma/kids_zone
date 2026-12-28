@@ -60,16 +60,12 @@ fun PendingFile(host: MainActivity, uri: Uri) = with(host) {
         Action("Confirm $kind", !busy && pin.isNotBlank() &&
             (photo || pass.length >= 12 && (kind != "Export" || pass == confirm))) {
             work {
-                if (!authenticate(pin, state!!.pin)) return@work
+                if (!authenticate(pin, state!!.pin, PARENT)) return@work
                 withContext(Dispatchers.IO) {
                     when (kind) {
                         "Export" -> zone.export(uri, pass)
                         "Restore" -> zone.restore(uri, pass)
-                        else -> {
-                            val child = zone.profiles().first { it.id == photoId }
-                            val name = zone.storePhoto(zone.readPhoto(uri))
-                            zone.save(listOf(child.copy(photos = child.photos + name)))
-                        }
+                        else -> zone.addPhoto(photoId, uri)
                     }
                 }
                 profiles = zone.profiles()

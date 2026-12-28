@@ -50,7 +50,7 @@ fun Parent(host: MainActivity) = with(host) {
             else Text("Supervised use only. Home, Recents, Assistant, notifications, split screen and links can leave Kids Zone. The timer locks this launcher only.")
             Field("Confirm parent PIN", pin, true, true) { pin = it }
             Action("Start session", !busy && pin.isNotEmpty()) {
-                work { if (authenticate(pin, prefs.pin)) begin(profile, minutes) }
+                work { if (authenticate(pin, prefs.pin, PARENT)) begin(profile, minutes) }
             }
             TextButton({ start = null; pin = "" }) { Text("Cancel") }
         }
@@ -78,7 +78,7 @@ fun Parent(host: MainActivity) = with(host) {
             Field("PIN for biometric changes", pin, true, true) { pin = it }
             Toggle("Biometric parent exit", prefs.biometric) { enabled ->
                 work {
-                    if (authenticate(pin, prefs.pin)) update { it.copy(biometric = enabled) }
+                    if (authenticate(pin, prefs.pin, PARENT)) update { it.copy(biometric = enabled) }
                     pin = ""
                 }
             }
@@ -135,7 +135,7 @@ private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = wi
                 }.forEach { app ->
                     val allowed = draft.allows(app.pkg, app.stamp)
                     Toggle(app.label, allowed) { on ->
-                        draft = draft.copy(apps = if (on) selected + (app.pkg to app.stamp) else selected - app.pkg)
+                        draft = if (on) draft.copy(apps = selected + (app.pkg to app.stamp)) else draft.unapprove(app.pkg)
                     }
                     if (allowed) Field("Category for ${app.label}", draft.groups[app.pkg].orEmpty()) {
                         draft = draft.copy(groups = draft.groups + (app.pkg to it.take(24)))
@@ -146,7 +146,8 @@ private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = wi
             }
             "Appearance" -> {
                 Text("Opening category")
-                Choices(listOf("All") + draft.categories(), draft.startGroup.ifEmpty { "All" }) {
+                val categories = draft.categories(apps.filter { draft.allows(it.pkg, it.stamp) }.map { it.pkg })
+                Choices(listOf("All") + categories, draft.startGroup.takeIf { it in categories } ?: "All") {
                     draft = draft.copy(startGroup = if (it == "All") "" else it)
                 }
                 val colors = listOf("Forest", "Ocean", "Berry")
@@ -169,10 +170,11 @@ private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = wi
         Action(if (deleting) "Delete profile" else "Save profile", !busy && draft.name.isNotBlank() &&
             pin.isNotEmpty() && (profilePin.isEmpty() || profilePin.length in 4..12)) {
             work {
-                if (!authenticate(pin, state!!.pin)) return@work
-                if (deleting) zone.remove(original.id) else {
-                    val hash = if (profilePin.isBlank()) draft.pin else withContext(Dispatchers.Default) { Secrets.hash(profilePin) }
-                    zone.save(listOf(draft.copy(name = draft.name.trim(), pin = hash)))
+                if (!authenticate(pin, state!!.pin, PARENT)) return@work
+                val hash = if (profilePin.isBlank()) draft.pin else withContext(Dispatchers.Default) { Secrets.hash(profilePin) }
+                zone.changePhotos {
+                    if (deleting) zone.remove(original.id)
+                    else zone.save(listOf(draft.copy(name = draft.name.trim(), pin = hash)))
                 }
                 profiles = zone.profiles()
                 done()

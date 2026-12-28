@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.provider.MediaStore
+import android.telecom.TelecomManager
 
 class Owner : DeviceAdminReceiver()
 
@@ -90,14 +91,18 @@ class Device(private val app: Zone) {
             .firstOrNull { it.activityInfo.exported }?.activityInfo
             ?: throw android.content.ActivityNotFoundException()
         intent.setClassName(dialer.packageName, dialer.name)
-        if (dedicated && locked) {
-            policy.setLockTaskPackages(admin, arrayOf(app.packageName, dialer.packageName))
+        val previous = if (dedicated && locked) policy.getLockTaskPackages(admin) else null
+        if (previous != null) {
+            // The call screen usually belongs to the phone app, not to the emergency dialer.
+            val telecom = app.getSystemService(TelecomManager::class.java)
+            val phone = listOfNotNull(telecom?.defaultDialerPackage, telecom?.systemDialerPackage)
+            policy.setLockTaskPackages(admin, (setOf(app.packageName, dialer.packageName) + phone).toTypedArray())
         }
         try {
             activity.startActivity(intent)
             emergencyActive = true
         } catch (e: RuntimeException) {
-            if (dedicated && locked) restrict(null)
+            if (previous != null) policy.setLockTaskPackages(admin, previous)
             throw e
         }
     }

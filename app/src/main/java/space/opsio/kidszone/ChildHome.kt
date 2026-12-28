@@ -43,7 +43,7 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
             Field(if (other.pin.isBlank()) "Parent PIN" else "Child PIN", input, true, true) { input = it }
             Action("Switch", !busy && input.isNotBlank()) {
                 work {
-                    if (authenticate(input, other.pin.ifBlank { prefs.pin }) && zone.left(session) > 0) {
+                    if (authenticate(input, other.pin.ifBlank { prefs.pin }, if (other.pin.isBlank()) PARENT else other.id) && zone.left(session) > 0) {
                         update { it.copy(session = session.copy(id = other.id)) }
                         if (prefs.managed) zone.owner.restrict(other)
                     }
@@ -54,12 +54,15 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
         }
         return@with
     }
-    var group by remember(child.id) { mutableStateOf(child.startGroup.takeIf { it in child.categories() }.orEmpty()) }
+    val approved = remember(apps, child) { apps.filter { child.allows(it.pkg, it.stamp) } }
+    val categories = remember(approved) { child.categories(approved.map { it.pkg }) }
+    var choice by remember(child.id) { mutableStateOf(child.startGroup) }
+    val group = choice.takeIf { it in categories }.orEmpty()
     val theme = listOf(pine, Color(0xff2258a5), Color(0xff853f73))[child.theme]
     val family = listOf(FontFamily.SansSerif, FontFamily.Serif, FontFamily.Monospace)[child.font]
     val camera = remember(child.camera, apps) { if (child.camera) zone.owner.camera() else null }
-    val visible = remember(apps, group, child) {
-        val allowed = apps.filter { child.allows(it.pkg, it.stamp) && (group.isEmpty() || child.groups[it.pkg] == group) }
+    val visible = remember(approved, group, camera) {
+        val allowed = approved.filter { group.isEmpty() || child.groups[it.pkg] == group }
         (if (child.descending) allowed.reversed() else allowed).sortedByDescending { it.pkg == camera }
     }
     Box(Modifier.fillMaxSize().background(theme.copy(alpha = .08f))) {
@@ -76,8 +79,8 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                     if (seconds <= 60) Text("Wrap up soon • Last minute", color = gold)
                 }
             }
-            if (child.categories().isNotEmpty()) Choices(listOf("All") + child.categories(), group.ifEmpty { "All" }) {
-                group = if (it == "All") "" else it
+            if (categories.isNotEmpty()) Choices(listOf("All") + categories, group.ifEmpty { "All" }) {
+                choice = if (it == "All") "" else it
             }
             LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
