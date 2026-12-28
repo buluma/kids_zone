@@ -77,7 +77,8 @@ class MainActivity : ComponentActivity() {
                 if (active != null) zone.measure(active, current!!)
                 zone.owner.enter(this@MainActivity, active)
             }
-            if (current != null && zone.left(current) > 0) startTimer()
+            // A managed device needs the timer after time is up too, because it keeps the device locked.
+            if (current != null && (zone.left(current) > 0 || settings.managed && zone.owner.dedicated)) startTimer()
             profiles = children
             state = settings
             apps = withContext(Dispatchers.IO) { zone.owner.installed() }

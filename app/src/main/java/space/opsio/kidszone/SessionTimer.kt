@@ -14,6 +14,7 @@ class SessionTimer : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val zone get() = application as Zone
     private val notices get() = getSystemService(NotificationManager::class.java)
+    private var nextGuard = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -31,6 +32,7 @@ class SessionTimer : Service() {
             zone.settings.collectLatest { state ->
                 val session = state.session
                 cancelAlarms(this@SessionTimer)
+                nextGuard = 0
                 if (session == null) {
                     stopSelf()
                     return@collectLatest
@@ -47,6 +49,7 @@ class SessionTimer : Service() {
                     while (true) {
                         val left = zone.left(session)
                         if (left <= 0) break
+                        if (state.managed) keepLocked(child)
                         val minutes = (left + 59_999) / 60_000
                         if (minutes != lastMinutes) {
                             notices.notify(1, notice("timer", "$minutes min remaining"))
@@ -64,6 +67,7 @@ class SessionTimer : Service() {
                         delay(minOf(left, 1000L))
                     }
                     cancelAlarms(this@SessionTimer)
+                    nextGuard = 0
                     // An emergency dialer must stay available across the deadline.
                     // Returning to Home reapplies the expired policy in onResume.
                     if (state.managed && zone.owner.dedicated && !zone.owner.emergencyOpen(child)) {
@@ -71,13 +75,33 @@ class SessionTimer : Service() {
                         showHome()
                     }
                     notices.notify(3, notice("warning", "Time is up"))
-                    stopSelf()
                 } finally {
                     // Runs last so measuring never delays closing the child's apps.
                     usage?.finish()
                 }
+                if (state.managed && zone.owner.dedicated) notices.notify(1, notice("timer", "Waiting for a parent"))
+                // A managed device stays locked until a parent ends the session.
+                while (state.managed && zone.owner.dedicated) {
+                    keepLocked(child)
+                    delay(1000)
+                }
+                stopSelf()
             }
         }
+    }
+
+    /**
+     * Android drops lock task and shows the normal launcher if Kids Zone dies while it is on screen.
+     * Bringing Kids Zone back locks the device again. Android can wait an hour before it restarts a service that
+     * crashed more than once, so an alarm that is always a few seconds away starts it instead.
+     */
+    private fun keepLocked(child: Profile?) {
+        val elapsed = SystemClock.elapsedRealtime()
+        if (elapsed >= nextGuard) {
+            nextGuard = elapsed + 5_000
+            setAlarm(GUARD, elapsed + 10_000, AlarmManager.ELAPSED_REALTIME)
+        }
+        if (zone.owner.dedicated && !zone.owner.locked && !zone.atHome && !zone.owner.emergencyOpen(child)) showHome()
     }
 
     private fun showHome() = startActivity(Intent(this, MainActivity::class.java)
@@ -143,10 +167,9 @@ class SessionTimer : Service() {
         setAlarm(EXPIRY, session.deadline + 2_000)
     }
 
-    private fun setAlarm(request: Int, time: Long) {
+    private fun setAlarm(request: Int, time: Long, type: Int = AlarmManager.ELAPSED_REALTIME_WAKEUP) {
         if (time <= SystemClock.elapsedRealtime()) return
         val alarms = getSystemService(AlarmManager::class.java)
-        val type = AlarmManager.ELAPSED_REALTIME_WAKEUP
         if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
             alarms.setExactAndAllowWhileIdle(type, time, wake(this, request))
         else alarms.setAndAllowWhileIdle(type, time, wake(this, request))
@@ -156,13 +179,14 @@ class SessionTimer : Service() {
         private const val WARNING = 1
         private const val EXPIRY = 2
         private const val RULES = 3
+        private const val GUARD = 4
 
         private fun wake(context: Context, request: Int) = PendingIntent.getForegroundService(context, request,
             Intent(context, SessionTimer::class.java), PendingIntent.FLAG_IMMUTABLE)
 
         fun cancelAlarms(context: Context) {
             val alarms = context.getSystemService(AlarmManager::class.java)
-            listOf(WARNING, EXPIRY, RULES).forEach { alarms.cancel(wake(context, it)) }
+            listOf(WARNING, EXPIRY, RULES, GUARD).forEach { alarms.cancel(wake(context, it)) }
         }
     }
 
