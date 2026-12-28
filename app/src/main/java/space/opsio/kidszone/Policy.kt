@@ -23,8 +23,7 @@ data class Profile(
 ) {
     fun allows(pkg: String, installed: Long?) = installed != null && apps[pkg] == installed
     fun portable() = copy(pin = "", apps = apps.mapValues { -1L })
-    fun unapprove(pkg: String) = copy(apps = apps - pkg, groups = groups - pkg, rules = rules.copy(
-        blocked = rules.blocked - pkg, windows = rules.windows.map { it.copy(apps = it.apps - pkg) }))
+    fun unapprove(pkg: String) = copy(apps = apps - pkg, groups = groups - pkg, rules = rules.without(pkg))
     fun categories(allowed: Collection<String>) =
         allowed.mapNotNull(groups::get).filter { it.isNotBlank() }.distinct().sorted()
 }

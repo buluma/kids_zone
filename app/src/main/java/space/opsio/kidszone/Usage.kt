@@ -51,7 +51,9 @@ data class Day(val date: String, val zone: String) {
 
 /** Where measuring stopped, so a restarted process continues without losing or repeating time. */
 @Serializable
-data class Mark(val child: String, val deadline: Long, val at: Reading, val screen: Screen = Screen())
+data class Mark(val child: String, val deadline: Long, val at: Reading, val screen: Screen = Screen()) {
+    fun measures(session: Session) = child == session.id && deadline == session.deadline && at.boot == session.boot
+}
 
 private const val CLOCK_CHANGE = 60_000L
 private const val EVENT_SHIFT = 5_000L

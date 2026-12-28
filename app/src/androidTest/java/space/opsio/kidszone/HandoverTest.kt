@@ -36,6 +36,7 @@ class HandoverTest {
             fun home() {
                 zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            device.executeShellCommand("appops set ${zone.packageName} GET_USAGE_STATS allow")
             home()
             assertTrue(device.wait(Until.hasObject(By.text("Hello, Ada!")), 15000))
             assertTrue(device.wait(Until.hasObject(By.text("Clock")), 10000))
@@ -43,7 +44,11 @@ class HandoverTest {
             assertFalse(device.hasObject(By.text("Parent controls")))
             device.findObject(By.text("Clock")).click()
             assertTrue(device.wait(Until.hasObject(By.pkg("com.android.deskclock")), 10000))
+            val opened = SystemClock.elapsedRealtime()
+            kotlinx.coroutines.delay(6_000)
             home()
+            assertTrue(device.wait(Until.hasObject(By.text("Child 2")), 15000))
+            val shown = SystemClock.elapsedRealtime() - opened
             device.wait(Until.findObject(By.text("Child 2")), 15000).click()
             val input = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10000)
             input.text = childPin
@@ -53,11 +58,15 @@ class HandoverTest {
             assertTrue(device.wait(Until.hasObject(By.text("Calendar")), 10000))
             assertFalse(device.hasObject(By.text("Clock")))
             assertEquals(session.deadline, zone.settings.first().session!!.deadline)
+            val used = zone.usage.first()
+            assertEquals(shown.toDouble(), used.used(first.id).apps.getValue("com.android.deskclock").toDouble(), 4_000.0)
+            assertEquals(emptyMap<String, Long>(), used.used(second.id).apps)
             device.findObject(By.text("Calendar")).click()
             assertTrue(device.wait(Until.hasObject(By.pkg("com.android.calendar")), 10000))
         } finally {
             zone.change { Settings() }
             children.forEach { zone.remove(it.id) }
+            device.executeShellCommand("appops set ${zone.packageName} GET_USAGE_STATS default")
         }
     }
 }

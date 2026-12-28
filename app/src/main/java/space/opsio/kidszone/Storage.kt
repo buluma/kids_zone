@@ -65,6 +65,9 @@ class Zone : Application() {
     }
     val owner by lazy { Device(this) }
 
+    /** Today's use for the child in session. Kept in memory and refreshed while the session runs. */
+    val spent = kotlinx.coroutines.flow.MutableStateFlow<Spent?>(null)
+
     suspend fun changeUsage(update: (UsageLog) -> UsageLog) {
         usageStore.edit { store ->
             store[usageKey] = Json.encodeToString(update(usageLog(store[usageKey])))

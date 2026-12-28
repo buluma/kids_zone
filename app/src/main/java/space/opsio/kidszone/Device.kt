@@ -46,17 +46,31 @@ class Device(private val app: Zone) {
         }.sortedBy { it.label.lowercase() }
     }
 
+    fun label(pkg: String) = try {
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: PackageManager.NameNotFoundException) {
+        pkg
+    }
+
     fun camera() = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).resolveActivity(pm)?.packageName
 
     fun restrict(profile: Profile?) {
         if (!dedicated) return
-        val allowed = profile?.open(ZonedDateTime.now()).orEmpty().filter { stamp(it) == profile?.apps?.get(it) }
+        val allowed = profile?.open(ZonedDateTime.now(), app.spentBy(profile)).orEmpty()
+            .filter { stamp(it) == profile?.apps?.get(it) }
         policy.setLockTaskPackages(admin, (allowed + app.packageName).toTypedArray())
     }
 
     /** Applies a rule change during a session. An emergency call keeps its access until the child returns Home. */
     fun followRules(profile: Profile) {
-        if (!emergencyActive) restrict(profile)
+        if (!emergencyOpen(profile)) restrict(profile)
+    }
+
+    /** Also recognises an emergency from the allowlist, because [emergencyActive] is lost when the process restarts. */
+    fun emergencyOpen(profile: Profile?): Boolean {
+        if (emergencyActive || !dedicated) return emergencyActive
+        val phone = phonePackages() - profile?.apps?.keys.orEmpty()
+        return policy.getLockTaskPackages(admin).any { it in phone }
     }
 
     fun stillAllowed(packages: Set<String>) =

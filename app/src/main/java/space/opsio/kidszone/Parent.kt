@@ -50,6 +50,8 @@ fun Parent(host: MainActivity) = with(host) {
             Choices(listOf("1", "5", "15", "30", "60"), minutes.toString()) { minutes = it.toInt() }
             if (zone.owner.dedicated) Text("Managed Home will stay active until parent exit. This device should be dedicated to Kids Zone.")
             else Text("Supervised use only. Home, Recents, Assistant, notifications, split screen and links can leave Kids Zone. The timer locks this launcher only.")
+            if (profile.rules.budgets.isNotEmpty() && !zone.usageAccess())
+                Text("Usage access is off, so apps with a daily limit stay closed. Turn it on under Device checks.")
             Field("Confirm parent PIN", pin, true, true) { pin = it }
             Action("Start session", !busy && pin.isNotEmpty()) {
                 work { if (authenticate(pin, prefs.pin, PARENT)) begin(profile, minutes) }
