@@ -22,3 +22,36 @@ jobs:
       - run: bun run typecheck
       - run: bun run format:check
       - run: bun run test
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    env:
+      TZ: Africa/Nairobi
+      DATA_DIR: ./data
+      OWNER: '1000:1000'
+      PROXY_NETWORK: proxy
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -q "^FROM oven/bun:$(cat .bun-version)-alpine$" Dockerfile
+      - run: docker network create proxy && mkdir data && sudo chown "$OWNER" data
+      - run: docker compose up --detach --build --wait --wait-timeout 120
+      - name: Pair, sync and read a report, then check that data survives a new container
+        run: |
+          code=$(docker compose exec -T server bun src/admin.ts pair Test | grep -oE '[0-9A-Z]{5}-[0-9A-Z]{5}')
+          echo 'correct horse battery' | docker compose exec -T server bun src/admin.ts password
+          ask() { docker run --rm --network proxy --volume "$PWD/../contract:/contract:ro" curlimages/curl:8.23.0 --silent --fail-with-body "$@"; }
+          curl --silent --fail http://127.0.0.1:8790/health
+          if curl --silent --max-time 5 http://127.0.0.1:8791/health; then exit 1; fi
+          token=$(ask http://kids-zone:8790/v1/pair --data "{\"code\":\"$code\"}" | jq --raw-output .token)
+          ask http://kids-zone:8790/v1/sync --header "Authorization: Bearer $token" --data-binary @/contract/sync-request.json
+          docker compose up --detach --force-recreate --wait --wait-timeout 120
+          docker compose exec -T server bun src/admin.ts children | grep Ada
+          test "$(docker compose exec -T server bun -e 'console.log(new Date(0).getHours())')" = 3
+          login() { ask http://kids-zone:8791/login --output /dev/null --write-out '%{http_code}' --data-urlencode "password=$1" || true; }
+          test "$(login 'correct horse battery')" = 303
+          test "$(login 'wrong horse battery')" = 401
+      - if: failure()
+        run: docker compose logs
