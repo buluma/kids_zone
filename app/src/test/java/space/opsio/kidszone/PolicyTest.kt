@@ -23,4 +23,17 @@ class PolicyTest {
         assertEquals(0L, session.remaining(2, 1000))
         assertEquals(0L, session.remaining(3, 100))
     }
+
+    @Test fun categoriesComeOnlyFromAllowedApps() {
+        val child = ada.copy(groups = mapOf("paint" to "Art", "notes" to "School", "blank" to " "))
+        assertEquals(listOf("Art"), child.categories(listOf("paint", "blank")))
+        assertEquals(emptyList<String>(), child.categories(emptyList()))
+    }
+
+    @Test fun unapprovingAnAppDropsItsCategory() {
+        val child = ada.copy(groups = mapOf("paint" to "Art"))
+        val removed = child.unapprove("paint")
+        assertFalse(removed.allows("paint", 10))
+        assertEquals(emptyMap<String, String>(), removed.groups)
+    }
 }

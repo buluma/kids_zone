@@ -11,9 +11,15 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class Attempts(val count: Int = 0, val retryAt: Long = 0) {
-    fun allowed(now: Long) = now >= retryAt
-    fun fail(now: Long) = if (count >= 2) Attempts(0, now + 120_000) else Attempts(count + 1)
+data class Attempts(val count: Int = 0, val retryAt: Long = 0, val boot: Int = -1) {
+    /** Uses time since boot because a child can change the clock. A reboot restarts the wait. */
+    fun allowed(currentBoot: Int, elapsed: Long) = retryAt == 0L ||
+        elapsed >= if (boot == currentBoot && retryAt <= elapsed + WAIT) retryAt else WAIT
+
+    fun fail(currentBoot: Int, elapsed: Long) =
+        if (count >= 2) Attempts(0, elapsed + WAIT, currentBoot) else Attempts(count + 1)
+
+    private companion object { const val WAIT = 120_000L }
 }
 
 object Secrets {

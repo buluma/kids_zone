@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 val pine = Color(0xff195b50)
@@ -71,10 +72,11 @@ fun Launcher(host: MainActivity) = with(host) {
         secondaryContainer = gold, surface = Color.White)) {
         FileActions(host)
         val settings = state
+        val issued = unconfirmed.issued
         val child = profiles.find { it.id == settings?.session?.id }
         val route = when {
             settings == null -> "loading"
-            code.isNotEmpty() -> "code"
+            issued != null -> "code"
             settings.pin.isEmpty() -> "setup"
             page == "locked" && settings.session != null -> "child"
             else -> page
@@ -102,9 +104,9 @@ fun Launcher(host: MainActivity) = with(host) {
                             "loading" -> CircularProgressIndicator()
                             "setup", "recover", "change" -> Credentials(host, route)
                             "code" -> Panel("Your recovery code") {
-                                Text("Write this down and keep it away from the phone. It will only be shown once. It replaces any earlier code.")
-                                Text(code, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                                Action("I stored the code") { code = ""; page = "locked" }
+                                Text("Write this down and keep it away from the phone. It will only be shown once. Your new PIN and this code take effect when you confirm, and replace any earlier code.")
+                                Text(issued!!.code, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                                Action("I stored the code", !busy) { work { confirm(issued) } }
                             }
                             "parent" -> file?.let { PendingFile(host, it) } ?: Parent(host)
                             "child" -> ChildHome(host, child, settings!!.session!!)
@@ -150,11 +152,11 @@ private fun Credentials(host: MainActivity, mode: String) = with(host) {
         Action("Save PIN", !busy && pin.length in 6..12 && pin == confirm) {
             work {
                 val current = state!!
-                if (mode != "setup" && !authenticate(previous, if (recovery) current.recovery else current.pin)) return@work
+                if (mode != "setup" && !authenticate(previous, if (recovery) current.recovery else current.pin,
+                        if (recovery) RECOVERY else PARENT)) return@work
                 val token = Secrets.recovery()
                 val hashes = withContext(Dispatchers.Default) { Secrets.hash(pin) to Secrets.hash(token) }
-                update { it.copy(pin = hashes.first, recovery = hashes.second, biometric = false, failures = Attempts()) }
-                code = token
+                unconfirmed.issued = Issued(token, hashes.first, hashes.second)
             }
         }
     }
@@ -170,7 +172,7 @@ private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
         Field("Parent PIN", pin, true, true) { pin = it }
         Action("Unlock", pin.isNotEmpty() && !busy) {
             work {
-                if (authenticate(pin, settings.pin)) endSession()
+                if (authenticate(pin, settings.pin, PARENT)) endSession()
                 pin = ""
             }
         }
@@ -193,11 +195,23 @@ private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
 fun MainActivity.canUseBiometrics() = getSystemService(BiometricManager::class.java)
     .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
+suspend fun MainActivity.confirm(issued: Issued) {
+    // Leaving the screen must not discard credentials the parent already confirmed.
+    withContext(NonCancellable) {
+        update {
+            it.copy(pin = issued.pin, recovery = issued.recovery, biometric = false)
+                .withAttempts(PARENT, Attempts()).withAttempts(RECOVERY, Attempts())
+        }
+        unconfirmed.issued = null
+    }
+    page = "locked"
+}
+
 suspend fun MainActivity.begin(child: Profile, minutes: Int) {
     val session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + minutes * 60_000L)
     val managed = zone.owner.dedicated
     update { it.copy(session = session, managed = managed) }
     page = "locked"
-    if (managed) zone.owner.enter(this, child)
+    if (managed) devicePolicy { zone.owner.enter(this, child) }
     startTimer()
 }
