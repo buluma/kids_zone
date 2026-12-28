@@ -5,6 +5,8 @@ import java.time.DayOfWeek.*
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -241,5 +243,63 @@ class RulesTest {
         val morning = Window("Morning", setOf(SUNDAY), LocalTime.of(8, 0), LocalTime.of(9, 0))
         val beforeSpringForward = ZonedDateTime.of(2026, 3, 8, 0, 0, 0, 0, newYork)
         assertEquals(minutes(7 * 60), decide(rules = Rules(windows = listOf(morning)), now = beforeSpringForward).left)
+    }
+
+    // Rules saved with a profile
+
+    @Test fun rulesSurviveSaving() {
+        val rules = Rules(setOf("paint"), listOf(bedtime, school), setOf(SUNDAY),
+            mapOf(MONDAY to Amounts(minutes(30), mapOf("Art" to minutes(10)), mapOf("paint" to minutes(5)))))
+        val child = ada.copy(rules = rules)
+        assertEquals(child, Json.decodeFromString<Profile>(Json.encodeToString(child)))
+    }
+
+    @Test fun profilesSavedBeforeRulesHaveNone() {
+        val saved = Json.decodeFromString<Profile>("""{"id":"ada","name":"Ada","apps":{"paint":10}}""")
+        assertEquals(Rules(), saved.rules)
+        assertEquals(setOf("paint"), saved.open(at(28, 22)))
+    }
+
+    @Test fun exportKeepsRules() {
+        val rules = Rules(blocked = setOf("paint"), windows = listOf(bedtime))
+        assertEquals(rules, ada.copy(rules = rules).portable().rules)
+    }
+
+    @Test fun unapprovingAnAppDropsItFromRules() {
+        val child = ada.copy(rules = Rules(blocked = setOf("maths", "paint"), windows = listOf(school)))
+        val rules = child.unapprove("maths").rules
+        assertEquals(setOf("paint"), rules.blocked)
+        assertEquals(emptySet<String>(), rules.windows.single().apps)
+    }
+
+    @Test fun openAppsFollowTheClock() {
+        val child = ada.copy(rules = Rules(windows = listOf(school, bedtime)))
+        assertEquals(setOf("paint", "maths"), child.open(at(28, 7)))
+        assertEquals(setOf("maths"), child.open(at(28, 8)))
+        assertEquals(emptySet<String>(), child.open(at(28, 21)))
+        assertEquals(setOf("maths"), ada.copy(rules = Rules(blocked = setOf("paint"))).open(at(28, 7)))
+    }
+
+    @Test fun nextClosingIsTheFirstOpenAppToClose() {
+        val child = ada.copy(rules = Rules(windows = listOf(school, bedtime)))
+        assertEquals(minutes(60), child.nextClosing(at(28, 7)))
+        assertEquals(minutes(13 * 60), child.nextClosing(at(28, 8)))
+        assertNull(child.nextClosing(at(28, 22)))
+        assertNull(ada.nextClosing(at(28, 7)))
+    }
+
+    @Test fun closedAppsExplainWhy() {
+        val rules = Rules(blocked = setOf("maths"), windows = listOf(bedtime))
+        fun text(decision: Decision) = decision.explain { it.toLocalTime().toString() }
+        val asleep = decide(paint, rules, at(28, 22))
+        assertEquals(at(29, 7), asleep.until)
+        assertEquals("Bedtime until 07:00", text(asleep))
+        assertEquals("Bedtime until 07:00", text(decide(paint, rules, at(29, 3))))
+        assertEquals("Paused by a parent", text(decide(maths, rules)))
+        assertEquals("Ask a parent to review this app", text(decide(Target.App("game", 30))))
+        assertEquals("Time is up", text(decide(sessionLeft = 0)))
+        val spent = Rules(budgets = budgets(Amounts(device = 0)))
+        assertEquals("No time left today", text(decide(rules = spent)))
+        assertEquals("Ask a parent to check usage access", text(decide(rules = spent, used = null)))
     }
 }

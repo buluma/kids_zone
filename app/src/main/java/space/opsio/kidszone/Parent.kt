@@ -123,7 +123,7 @@ private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = wi
     val selected = draft.apps
     Panel(if (original.name.isBlank()) "Add child" else "Edit profile") {
         Field("Child name", draft.name) { draft = draft.copy(name = it.take(32)) }
-        Choices(listOf("Apps", "Appearance", "Access"), tab) { tab = it }
+        Choices(listOf("Apps", "Rules", "Appearance", "Access"), tab) { tab = it }
         when (tab) {
             "Apps" -> {
                 Field("Search apps", query) { query = it }
@@ -144,6 +144,7 @@ private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = wi
                 val missing = selected.keys - apps.map { it.pkg }.toSet()
                 if (missing.isNotEmpty()) Text("Unavailable • ${missing.joinToString()}")
             }
+            "Rules" -> RulesTab(host, draft) { draft = draft.copy(rules = it) }
             "Appearance" -> {
                 Text("Opening category")
                 val categories = draft.categories(apps.filter { draft.allows(it.pkg, it.stamp) }.map { it.pkg })
@@ -166,8 +167,10 @@ private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = wi
                 if (original.name.isNotBlank()) Toggle("Delete this profile", deleting) { deleting = it }
             }
         }
+        val complete = draft.rules.windows.all { it.name.isNotBlank() && it.days.isNotEmpty() }
+        if (!complete) Text("Give every time under Rules a name and at least one day.")
         Field("Confirm parent PIN", pin, true, true) { pin = it }
-        Action(if (deleting) "Delete profile" else "Save profile", !busy && draft.name.isNotBlank() &&
+        Action(if (deleting) "Delete profile" else "Save profile", !busy && draft.name.isNotBlank() && (complete || deleting) &&
             pin.isNotEmpty() && (profilePin.isEmpty() || profilePin.length in 4..12)) {
             work {
                 if (!authenticate(pin, state!!.pin, PARENT)) return@work

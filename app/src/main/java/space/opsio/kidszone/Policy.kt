@@ -18,11 +18,13 @@ data class Profile(
     val font: Int = 0,
     val photos: List<String> = emptyList(),
     val rotate: Boolean = false,
-    val crop: Float = 0.5f
+    val crop: Float = 0.5f,
+    val rules: Rules = Rules()
 ) {
     fun allows(pkg: String, installed: Long?) = installed != null && apps[pkg] == installed
     fun portable() = copy(pin = "", apps = apps.mapValues { -1L })
-    fun unapprove(pkg: String) = copy(apps = apps - pkg, groups = groups - pkg)
+    fun unapprove(pkg: String) = copy(apps = apps - pkg, groups = groups - pkg, rules = rules.copy(
+        blocked = rules.blocked - pkg, windows = rules.windows.map { it.copy(apps = it.apps - pkg) }))
     fun categories(allowed: Collection<String>) =
         allowed.mapNotNull(groups::get).filter { it.isNotBlank() }.distinct().sorted()
 }
