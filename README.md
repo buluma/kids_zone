@@ -15,6 +15,14 @@ For device tests use a disposable Android 15 AOSP emulator with Clock and Calend
 3. Allow notifications for the one-minute alert outside the launcher. Check the device mode, choose a child and confirm the timer with the parent PIN. Parent exit ends the session. Emergency opens the system emergency dialer on supported devices without placing a call. In managed mode it also allows the phone app until the child returns to Kids Zone, because the phone app shows the call screen.
 4. On shared devices, Android Home selection is optional. Restore the original launcher in Android Home settings. Supervised mode controls only this launcher. Home, Recents, notifications, Assistant, external links and split screen can leave it. The timer cannot forcibly close other apps in this mode. Exact alarms deliver the one-minute and expiry notices if Android stops Kids Zone during a session.
 
+## Rules
+
+Edit a profile and open Rules to add bedtime, school or other weekly times, choose the apps allowed during each one, or pause an app. A time that ends at or before its start runs into the next day and belongs to the day it starts. When times overlap, an app must be allowed by all of them. Closed apps stay on the child's Home with the reason.
+
+A notice appears one minute before a time closes apps and again when it starts. In managed mode Kids Zone then comes to the front and Android blocks the closed apps. An app that is still allowed also moves to the background once and can be reopened. In supervised mode the rules apply inside Kids Zone only, so an app that is already open stays open.
+
+Rules apply during a session. Daily limits are not available yet.
+
 ## Managed emulator
 
 Use a fresh disposable AVD with no accounts. Verify the AVD name, emulator serial and absence of an existing owner. Install Kids Zone and provision **only that emulator** with `adb -s "$EMULATOR_SERIAL" shell dpm set-device-owner space.opsio.kidszone/.Owner`. Restart Kids Zone before starting a session. Never provision a personal phone for testing.

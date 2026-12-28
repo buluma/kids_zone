@@ -16,6 +16,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import java.time.ZonedDateTime
+import java.util.Date
 import kotlinx.coroutines.delay
 
 @Composable
@@ -65,6 +67,11 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
         val allowed = approved.filter { group.isEmpty() || child.groups[it.pkg] == group }
         (if (child.descending) allowed.reversed() else allowed).sortedByDescending { it.pkg == camera }
     }
+    val now = remember(seconds) { ZonedDateTime.now() }
+    val clock = remember { android.text.format.DateFormat.getTimeFormat(host) }
+    fun decide(pkg: String, stamp: Long?, time: ZonedDateTime) =
+        child.rules.decide(child, Target.App(pkg, stamp), time, zone.left(session), used = null)
+    fun explain(decision: Decision) = decision.explain { clock.format(Date.from(it.toInstant())) }
     Box(Modifier.fillMaxSize().background(theme.copy(alpha = .08f))) {
         if (child.photos.isNotEmpty()) {
             val index = if (child.rotate) ((seconds - 1) / 60 % child.photos.size).toInt() else 0
@@ -85,17 +92,23 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
             LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(visible, key = { it.pkg }) { item ->
+                    val closed = decide(item.pkg, item.stamp, now).takeIf { !it.allowed }
                     Surface(onClick = {
                         val intent = packageManager.getLaunchIntentForPackage(item.pkg)
-                        if (intent != null && zone.left(session) > 0 && child.allows(item.pkg, zone.owner.stamp(item.pkg))) {
-                            try { startActivity(intent) }
-                            catch (_: android.content.ActivityNotFoundException) { message = "App unavailable" }
-                        } else message = "Ask a parent to review this app."
+                        val decision = decide(item.pkg, zone.owner.stamp(item.pkg), ZonedDateTime.now())
+                        if (!decision.allowed) message = explain(decision)
+                        else if (intent == null) message = "Ask a parent to review this app"
+                        else try {
+                            message = ""
+                            startActivity(intent)
+                        } catch (_: android.content.ActivityNotFoundException) { message = "App unavailable" }
                     }, color = Color.White, shape = RoundedCornerShape(22.dp)) {
                         Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Image(remember(item) { item.icon.toBitmap(144, 144).asImageBitmap() }, null, Modifier.size(62.dp))
+                            Image(remember(item) { item.icon.toBitmap(144, 144).asImageBitmap() }, null,
+                                Modifier.size(62.dp), alpha = if (closed == null) 1f else .35f)
                             Spacer(Modifier.height(8.dp))
                             Text(item.label, color = ink, fontFamily = family, textAlign = TextAlign.Center, maxLines = 2)
+                            if (closed != null) Text(explain(closed), color = ink, fontSize = 12.sp, textAlign = TextAlign.Center)
                         }
                     }
                 }

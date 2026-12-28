@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.provider.MediaStore
 import android.telecom.TelecomManager
+import java.time.ZonedDateTime
 
 class Owner : DeviceAdminReceiver()
 
@@ -47,9 +48,17 @@ class Device(private val app: Zone) {
 
     fun restrict(profile: Profile?) {
         if (!dedicated) return
-        val allowed = profile?.apps?.filter { (pkg, time) -> stamp(pkg) == time }?.keys.orEmpty()
+        val allowed = profile?.open(ZonedDateTime.now()).orEmpty().filter { stamp(it) == profile?.apps?.get(it) }
         policy.setLockTaskPackages(admin, (allowed + app.packageName).toTypedArray())
     }
+
+    /** Applies a rule change during a session. An emergency call keeps its access until the child returns Home. */
+    fun followRules(profile: Profile) {
+        if (!emergencyActive) restrict(profile)
+    }
+
+    fun stillAllowed(packages: Set<String>) =
+        if (dedicated) policy.getLockTaskPackages(admin).filterTo(mutableSetOf()) { it in packages } else emptySet()
 
     private val homeComponent = ComponentName(app.packageName, app.packageName + ".Home")
 
