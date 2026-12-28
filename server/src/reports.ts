@@ -1,0 +1,204 @@
+import type { Json } from './batch.ts';
+import { describe, describeExtra, type Names } from './describe.ts';
+import type { Store } from './store.ts';
+
+const DAY = 24 * 3_600_000;
+const AWAY = 2 * DAY;
+const TREND = 30;
+
+export interface App {
+  pkg: string;
+  label: string;
+  ms: number;
+}
+
+/**
+ * How far a day can be trusted. 'complete' and 'today' have everything the child's devices know. 'partial' misses
+ * something and 'missing' everything, because a device has not reported since. 'before' is older than any record.
+ */
+export type State = 'complete' | 'today' | 'partial' | 'missing' | 'before';
+
+export interface Day {
+  date: string;
+  state: State;
+  used: number;
+  untracked: number;
+  /** The clock was changed by hand, so the day may hold more or less than one day. */
+  held: boolean;
+  apps: App[];
+  extra: string[];
+}
+
+/** The date where the server runs. TZ sets its time zone. */
+export const localDate = (time: number) => new Date(time).toLocaleDateString('sv');
+
+export function shiftDate(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+}
+
+const byTime = (a: App, b: App) => b.ms - a.ms || a.label.localeCompare(b.label);
+
+function names(store: Store, device: number): Names {
+  const label = store.db.query('SELECT label FROM apps WHERE device_id = $device AND pkg = $pkg');
+  const profile = store.db.query("SELECT data->>'name' AS name FROM profiles WHERE device_id = $device AND id = $id");
+  return {
+    app: pkg => (label.get({ device, pkg }) as { label: string } | null)?.label ?? pkg,
+    child: id => (profile.get({ device, id }) as { name: string | null } | null)?.name ?? 'a removed child',
+  };
+}
+
+/** Every date from [from] to [to], both included. */
+export function childDays(store: Store, child: number, from: string, to: string): Day[] {
+  const range = { child, from, to };
+  const rows = store.db
+    .query(
+      `SELECT days.* FROM days JOIN profiles ON profiles.device_id = days.device_id AND profiles.id = days.profile_id
+       WHERE child_id = $child AND date BETWEEN $from AND $to`,
+    )
+    .all(range) as { device_id: number; date: string; device_ms: number; untracked_ms: number; extra: string }[];
+  const apps = store.db
+    .query(
+      `SELECT date, day_apps.pkg, max(coalesce(label, day_apps.pkg)) AS label, sum(ms) AS ms FROM day_apps
+       JOIN profiles ON profiles.device_id = day_apps.device_id AND profiles.id = day_apps.profile_id
+       LEFT JOIN apps ON apps.device_id = day_apps.device_id AND apps.pkg = day_apps.pkg
+       WHERE child_id = $child AND date BETWEEN $from AND $to GROUP BY date, day_apps.pkg`,
+    )
+    .all(range) as (App & { date: string })[];
+  const held = store.db
+    .query(
+      `SELECT day FROM events WHERE type = 'clock.held' AND day BETWEEN $from AND $to
+         AND device_id IN (SELECT device_id FROM profiles WHERE child_id = $child)
+       UNION SELECT info->>'heldDay' FROM devices WHERE id IN (SELECT device_id FROM profiles WHERE child_id = $child)`,
+    )
+    .all(range) as { day: string | null }[];
+  const { first } = store.db
+    .query(
+      `SELECT min(date) AS first FROM (
+         SELECT date FROM days JOIN profiles ON profiles.device_id = days.device_id AND profiles.id = days.profile_id WHERE child_id = $child
+         UNION ALL
+         SELECT day FROM events JOIN profiles ON profiles.device_id = events.device_id AND profiles.id = events.profile_id WHERE child_id = $child)`,
+    )
+    .get({ child }) as { first: string | null };
+  // Only devices that still report this child can have something the server does not know yet.
+  const reported = (
+    store.db
+      .query(
+        `SELECT seen_at FROM devices WHERE revoked_at IS NULL
+         AND id IN (SELECT device_id FROM profiles WHERE child_id = $child AND archived_at IS NULL)`,
+      )
+      .all({ child }) as { seen_at: number }[]
+  ).map(row => localDate(row.seen_at));
+  const today = localDate(store.time());
+
+  function state(date: string, known: boolean): State {
+    if (!known && (first === null || date < first)) return 'before';
+    if (reported.every(last => last > date)) return 'complete';
+    if (date === today && reported.every(last => last === today)) return 'today';
+    return known || reported.every(last => last >= date) ? 'partial' : 'missing';
+  }
+
+  const days: Day[] = [];
+  for (let date = from; date <= to; date = shiftDate(date, 1)) {
+    const parts = rows.filter(row => row.date === date);
+    days.push({
+      date,
+      state: state(date, parts.length > 0),
+      used: parts.reduce((sum, row) => sum + row.device_ms, 0),
+      untracked: parts.reduce((sum, row) => sum + row.untracked_ms, 0),
+      held: held.some(row => row.day === date),
+      apps: apps
+        .filter(app => app.date === date)
+        .map(({ pkg, label, ms }) => ({ pkg, label, ms }))
+        .sort(byTime),
+      extra: parts.map(row => describeExtra(JSON.parse(row.extra), names(store, row.device_id))).filter(Boolean),
+    });
+  }
+  return days;
+}
+
+export interface EventQuery {
+  day?: string;
+  type?: string;
+  /** Where the page before this one ended. */
+  before?: string;
+  limit?: number;
+}
+
+/** This child's events and those of the whole device, newest first. */
+export function childEvents(store: Store, child: number, { day, type, before, limit = 100 }: EventQuery) {
+  const [wall, row] = before ? before.split(':').map(Number) : [null, null];
+  const rows = store.db
+    .query(
+      `SELECT rowid AS row, device_id, id, type, day, wall, at->>'zone' AS zone, data FROM events
+       WHERE EXISTS (SELECT 1 FROM profiles WHERE child_id = $child AND profiles.device_id = events.device_id
+           AND (events.profile_id IS NULL OR events.profile_id = profiles.id OR instr(events.data, profiles.id)))
+         AND ($day IS NULL OR day = $day) AND ($type IS NULL OR type = $type)
+         AND ($wall IS NULL OR (wall, rowid) < ($wall, $row))
+       ORDER BY wall DESC, rowid DESC LIMIT $limit`,
+    )
+    .all({ child, day: day ?? null, type: type ?? null, wall: wall ?? null, row: row ?? null, limit: limit + 1 }) as {
+    row: number;
+    device_id: number;
+    id: string;
+    type: string;
+    day: string;
+    wall: number;
+    zone: string | null;
+    data: string;
+  }[];
+  const shown = rows.slice(0, limit);
+  const last = shown.at(-1);
+  return {
+    events: shown.map(({ device_id: device, id, type, day, wall, zone, data }) => {
+      const details = JSON.parse(data) as Json;
+      return { device, id, type, day, wall, zone, data: details, text: describe(type, details, names(store, device)) };
+    }),
+    next: rows.length > limit && last ? `${last.wall}:${last.row}` : undefined,
+  };
+}
+
+export function deviceReports(store: Store) {
+  const now = store.time();
+  const rows = store.db.query('SELECT id, name, seen_at, revoked_at, info FROM devices ORDER BY id').all() as {
+    id: number;
+    name: string;
+    seen_at: number | null;
+    revoked_at: number | null;
+    info: string;
+  }[];
+  return rows.map(({ id, name, seen_at: seen, revoked_at: revoked, info: saved }) => {
+    const info = JSON.parse(saved) as Json;
+    const problems: string[] = [];
+    if (revoked === null) {
+      if (seen === null) problems.push('Nothing received yet');
+      else {
+        if (now - seen > AWAY) problems.push(`Nothing received for ${Math.floor((now - seen) / DAY)} days`);
+        if (info.usageAccess === false) problems.push('Usage access is off, so app time is not measured');
+        if (info.alerts === false) problems.push('Timer alerts are off');
+        if (info.heldDay) problems.push('The clock was changed by hand');
+      }
+    }
+    return { id, name, seen, revoked: revoked !== null, info, problems };
+  });
+}
+
+export function report(store: Store, query: EventQuery & { child?: number }) {
+  const today = localDate(store.time());
+  const children = store.children().map(({ id, name }) => ({
+    id,
+    name: name ?? 'Unnamed',
+    today: childDays(store, id, today, today)[0]!,
+  }));
+  const child = query.child === undefined ? children[0] : children.find(row => row.id === query.child);
+  let chosen = null;
+  if (child) {
+    const days = childDays(store, child.id, shiftDate(today, 1 - TREND), today);
+    const apps = new Map<string, App>();
+    for (const app of days.flatMap(day => day.apps)) {
+      apps.set(app.pkg, { ...app, ms: app.ms + (apps.get(app.pkg)?.ms ?? 0) });
+    }
+    const timeline = childEvents(store, child.id, query);
+    chosen = { ...child, days, apps: [...apps.values()].sort(byTime), ...timeline };
+  }
+  return { today, children, chosen, devices: deviceReports(store) };
+}

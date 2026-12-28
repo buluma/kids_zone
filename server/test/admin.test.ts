@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import request from '../../contract/sync-request.json';
 import { parseBatch } from '../src/batch.ts';
 import { open } from '../src/db.ts';
+import { Parents } from '../src/parents.ts';
 import { Store } from '../src/store.ts';
 
 let folder: string;
@@ -56,6 +57,19 @@ test('a name cannot send commands to the terminal', () => {
     expect(text).toContain('Ada');
     expect(text.trimEnd()).not.toMatch(/[\p{Cc}\p{Cf}]/u);
   }
+});
+
+test('sets the parent password from standard input', async () => {
+  const set = (input: string) =>
+    Bun.spawnSync(['bun', join(import.meta.dir, '../src/admin.ts'), 'password'], {
+      env: { ...process.env, KIDSZONE_DB: join(folder, 'test.db') },
+      stdin: Buffer.from(input),
+    });
+  expect(set('too short\n').exitCode).toBe(1);
+  expect(set('correct horse battery\n').exitCode).toBe(0);
+  const parents = new Parents(open(join(folder, 'test.db')), Date.now, 0);
+  expect(await parents.login('correct horse battery')).toBeString();
+  expect(await parents.login('too short')).toBeNull();
 });
 
 test('explains wrong commands and ids', () => {

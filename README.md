@@ -10,7 +10,7 @@ For device tests use a disposable Android 15 AOSP emulator with Clock and Calend
 
 ## Family server
 
-`server/` holds an optional server that collects what the app records. See [its README](server/README.md) to run it.
+`server/` holds an optional server that collects what the app records. It has a page with reports for parents. See [its README](server/README.md) to run it.
 
 Open Family server in parent controls, then enter the server's address, a code from `bun run admin pair` and the parent PIN. The address must use HTTPS with a certificate Android trusts. An unpaired device sends nothing.
 
