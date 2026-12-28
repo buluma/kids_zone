@@ -1,0 +1,104 @@
+package space.opsio.kidszone
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.admin.DeviceAdminReceiver
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
+import android.provider.MediaStore
+
+class Owner : DeviceAdminReceiver()
+
+data class Installed(val pkg: String, val label: String, val stamp: Long, val icon: Drawable)
+
+class Device(private val app: Zone) {
+    private val admin = ComponentName(app, Owner::class.java)
+    private val policy = app.getSystemService(DevicePolicyManager::class.java)
+    private val pm = app.packageManager
+    var emergencyActive = false
+        private set
+    val dedicated get() = policy.isDeviceOwnerApp(app.packageName)
+    val locked get() = app.getSystemService(ActivityManager::class.java).lockTaskModeState ==
+        ActivityManager.LOCK_TASK_MODE_LOCKED
+
+    @Suppress("DEPRECATION")
+    fun stamp(pkg: String): Long? = try {
+        pm.getPackageInfo(pkg, 0).firstInstallTime
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    @Suppress("DEPRECATION")
+    fun installed(): List<Installed> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(intent, 0).distinctBy { it.activityInfo.packageName }.mapNotNull {
+            val pkg = it.activityInfo.packageName
+            if (pkg == app.packageName) return@mapNotNull null
+            Installed(pkg, it.loadLabel(pm).toString(), stamp(pkg) ?: return@mapNotNull null, it.loadIcon(pm))
+        }.sortedBy { it.label.lowercase() }
+    }
+
+    fun camera() = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).resolveActivity(pm)?.packageName
+
+    fun restrict(profile: Profile?) {
+        if (!dedicated) return
+        val allowed = profile?.apps?.filter { (pkg, time) -> stamp(pkg) == time }?.keys.orEmpty()
+        policy.setLockTaskPackages(admin, (allowed + app.packageName).toTypedArray())
+    }
+
+    private val homeComponent = ComponentName(app.packageName, app.packageName + ".Home")
+
+    fun enableHome(enabled: Boolean) {
+        val status = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        if (pm.getComponentEnabledSetting(homeComponent) != status) {
+            pm.setComponentEnabledSetting(homeComponent, status, PackageManager.DONT_KILL_APP)
+        }
+    }
+
+    fun enter(activity: Activity, profile: Profile?) {
+        check(dedicated)
+        emergencyActive = false
+        restrict(profile)
+        policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_HOME or
+            DevicePolicyManager.LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK)
+        val home = IntentFilter(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addCategory(Intent.CATEGORY_DEFAULT)
+        }
+        enableHome(true)
+        policy.addPersistentPreferredActivity(admin, home, homeComponent)
+        if (!locked) activity.startLockTask()
+    }
+
+    fun release() {
+        if (!dedicated) return
+        policy.clearPackagePersistentPreferredActivities(admin, app.packageName)
+        enableHome(false)
+        policy.setLockTaskPackages(admin, emptyArray())
+        policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+    }
+
+    @Suppress("DEPRECATION")
+    fun emergency(activity: Activity) {
+        val intent = Intent("android.intent.action.DIAL_EMERGENCY")
+        val dialer = pm.queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY)
+            .firstOrNull { it.activityInfo.exported }?.activityInfo
+            ?: throw android.content.ActivityNotFoundException()
+        intent.setClassName(dialer.packageName, dialer.name)
+        if (dedicated && locked) {
+            policy.setLockTaskPackages(admin, arrayOf(app.packageName, dialer.packageName))
+        }
+        try {
+            activity.startActivity(intent)
+            emergencyActive = true
+        } catch (e: RuntimeException) {
+            if (dedicated && locked) restrict(null)
+            throw e
+        }
+    }
+}

@@ -1,0 +1,26 @@
+# Kids Zone
+
+Offline family Android launcher. This is a Milestone 1 development build. Keep a parent present until the [managed release checks](plans/implementation-plan.md) pass on dedicated hardware.
+
+## Build and checks
+
+Use JDK 17, Android SDK 36, Build Tools 35.0.0 and NDK 28.2.13676358. Set ANDROID_HOME to the SDK. Run `./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest`. CI runs the same tasks. The debug APK is under `app/build/outputs/apk/debug/`. Keep the Gradle debug signing identity separate from the planned family release key.
+
+For device tests use a disposable Android 15 AOSP emulator with Clock and Calendar and a clean Kids Zone installation. Select the exact emulator serial, install both debug APKs and use `adb -s "$EMULATOR_SERIAL" shell am instrument -w space.opsio.kidszone.test/androidx.test.runner.AndroidJUnitRunner`. The tests create temporary local profiles. Never run fixture tests against a family's data.
+
+## Handover
+
+1. Create a parent PIN. Record the one-time recovery code off the device before continuing. A PIN reset rotates that code. Three failures trigger a two-minute wait. Enabling strong biometrics allows every matching enrolled user to end sessions.
+2. Unlock parent controls and add a child. Choose installed apps explicitly. Consider accounts and content inside each approved app. Profiles share the Android user's data. An optional child PIN controls switching into that profile. Switching retains the original deadline.
+3. Allow notifications for the one-minute alert outside the launcher. Check the device mode, choose a child and confirm the timer with the parent PIN. Parent exit ends the session. Emergency opens the system emergency dialer on supported devices without placing a call.
+4. On shared devices, Android Home selection is optional. Restore the original launcher in Android Home settings. Supervised mode controls only this launcher. Home, Recents, notifications, Assistant, external links and split screen can leave it. The timer cannot forcibly close other apps in this mode.
+
+## Managed emulator
+
+Use a fresh disposable AVD with no accounts. Verify the AVD name, emulator serial and absence of an existing owner. Install Kids Zone and provision **only that emulator** with `adb -s "$EMULATOR_SERIAL" shell dpm set-device-owner space.opsio.kidszone/.Owner`. Restart Kids Zone before starting a session. Never provision a personal phone for testing.
+
+Starting a managed session sets persistent Home and lock task. The app checks the current installation time when applying the allowlist. The session expires on reboot, leaving the parent gate available. Parent exit clears the Home preference and lock-task list. It does not remove device ownership. Discard the test AVD after testing. Production deprovisioning and recovery validation are still required.
+
+## Local export
+
+Use Export or restore profiles, choose a file, then authenticate and enter a separate passphrase of at least 12 characters. Exports use PBKDF2-HMAC-SHA256 with a random salt and AES-GCM. Keep the file and passphrase safe. Restore adds profiles with fresh identifiers. Reapprove each application and set child PINs again. Parent authentication, active sessions, device policy and grants stay local. An export cannot reset a forgotten PIN.

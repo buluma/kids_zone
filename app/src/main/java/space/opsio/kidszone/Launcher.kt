@@ -1,0 +1,203 @@
+package space.opsio.kidszone
+
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import android.os.SystemClock
+import android.view.WindowInsets
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+val pine = Color(0xff195b50)
+val ink = Color(0xff172e31)
+val mist = Color(0xfff3f6ef)
+val gold = Color(0xffffd585)
+
+@Composable
+fun Field(label: String, value: String, secret: Boolean = false, digits: Boolean = false, set: (String) -> Unit) {
+    OutlinedTextField(value, { text ->
+        if (text.length <= 128 && (!digits || text.all { it in '0'..'9' })) set(text)
+    }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = when {
+            digits -> KeyboardType.NumberPassword
+            secret -> KeyboardType.Password
+            else -> KeyboardType.Text
+        }))
+}
+
+@Composable
+fun Action(label: String, enabled: Boolean = true, run: () -> Unit) {
+    Button(run, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = enabled,
+        shape = RoundedCornerShape(16.dp)) { Text(label, fontWeight = FontWeight.Bold) }
+}
+
+@Composable
+fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("KIDS  /  ZONE", color = pine, fontSize = 13.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Text(title, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+fun Toggle(label: String, value: Boolean, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(value, set)
+    }
+}
+
+@Composable
+fun Launcher(host: MainActivity) = with(host) {
+    MaterialTheme(colorScheme = lightColorScheme(primary = pine, background = mist, onBackground = ink,
+        secondaryContainer = gold, surface = Color.White)) {
+        FileActions(host)
+        val settings = state
+        val child = profiles.find { it.id == settings?.session?.id }
+        val route = when {
+            settings == null -> "loading"
+            code.isNotEmpty() -> "code"
+            settings.pin.isEmpty() -> "setup"
+            page == "locked" && settings.session != null -> "child"
+            else -> page
+        }
+        val full = route == "child" && child?.fullscreen == true
+        LaunchedEffect(full) {
+            val controller = window.insetsController
+            if (full) controller?.hide(WindowInsets.Type.systemBars())
+            else controller?.show(WindowInsets.Type.systemBars())
+        }
+        BackHandler(route != "locked" || settings?.session != null) {
+            if (route !in listOf("child", "setup", "code")) page = "locked"
+            message = ""
+        }
+        Surface(Modifier.fillMaxSize(), color = mist) {
+            Column(Modifier.safeDrawingPadding().imePadding()) {
+                if (busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("Working securely…", Modifier.padding(horizontal = 16.dp))
+                }
+                if (message.isNotEmpty()) Text(message, Modifier.fillMaxWidth().background(gold).padding(12.dp))
+                Box(Modifier.weight(1f)) {
+                    key(route, generation) {
+                        when (route) {
+                            "loading" -> CircularProgressIndicator()
+                            "setup", "recover", "change" -> Credentials(host, route)
+                            "code" -> Panel("Your recovery code") {
+                                Text("Write this down and keep it away from the phone. It will only be shown once. It replaces any earlier code.")
+                                Text(code, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                                Action("I stored the code") { code = ""; page = "locked" }
+                            }
+                            "parent" -> file?.let { PendingFile(host, it) } ?: Parent(host)
+                            "child" -> ChildHome(host, child, settings!!.session!!)
+                            "backup" -> BackupPanel(host)
+                            else -> Unlock(host, settings!!)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = {
+                        try {
+                            zone.owner.emergency(host)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            message = "Emergency dialer unavailable on this device."
+                        } catch (_: SecurityException) { message = "Emergency dialer blocked by device policy." }
+                    }) { Text("Emergency", color = Color(0xff983a2b)) }
+                    when (route) {
+                        "child" -> TextButton({ page = "unlock"; message = "" }) { Text("Parent exit") }
+                        "unlock", "recover", "change", "parent", "backup" ->
+                            TextButton({ page = "locked"; message = "" }) { Text("Close") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Credentials(host: MainActivity, mode: String) = with(host) {
+    val recovery = mode == "recover"
+    var previous by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    Panel(when (mode) {
+        "setup" -> "Set up Kids Zone"
+        "recover" -> "Recover access"
+        else -> "Change parent PIN"
+    }) {
+        if (mode == "setup") Text("Choose a private PIN to manage apps and end child sessions. Everything stays on this device.")
+        else Field(if (recovery) "One-time recovery code" else "Current PIN", previous, true, !recovery) { previous = it }
+        Field("Parent PIN • 6–12 digits", pin, true, true) { pin = it }
+        Field("Repeat PIN", confirm, true, true) { confirm = it }
+        Action("Save PIN", !busy && pin.length in 6..12 && pin == confirm) {
+            work {
+                val current = state!!
+                if (mode != "setup" && !authenticate(previous, if (recovery) current.recovery else current.pin)) return@work
+                val token = Secrets.recovery()
+                val hashes = withContext(Dispatchers.Default) { Secrets.hash(pin) to Secrets.hash(token) }
+                update { it.copy(pin = hashes.first, recovery = hashes.second, biometric = false, failures = Attempts()) }
+                code = token
+            }
+        }
+    }
+}
+
+@Composable
+private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
+    var pin by remember { mutableStateOf("") }
+    val signal = remember { CancellationSignal() }
+    DisposableEffect(Unit) { onDispose { signal.cancel() } }
+    Panel(if (settings.session == null) "Welcome back" else "Parent access") {
+        Text("Enter your PIN to open parent controls.")
+        Field("Parent PIN", pin, true, true) { pin = it }
+        Action("Unlock", pin.isNotEmpty() && !busy) {
+            work {
+                if (authenticate(pin, settings.pin)) endSession()
+                pin = ""
+            }
+        }
+        if (settings.biometric && canUseBiometrics()) {
+            TextButton({
+                BiometricPrompt.Builder(host).setTitle("Parent access")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButton("Use PIN", mainExecutor) { _, _ -> }.build()
+                    .authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            if (!signal.isCanceled) work { endSession() }
+                        }
+                    })
+            }) { Text("Use biometrics") }
+        }
+        TextButton({ page = "recover"; message = "" }) { Text("Use recovery code") }
+    }
+}
+
+fun MainActivity.canUseBiometrics() = getSystemService(BiometricManager::class.java)
+    .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+
+suspend fun MainActivity.begin(child: Profile, minutes: Int) {
+    val session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + minutes * 60_000L)
+    val managed = zone.owner.dedicated
+    update { it.copy(session = session, managed = managed) }
+    page = "locked"
+    if (managed) zone.owner.enter(this, child)
+    startTimer()
+}

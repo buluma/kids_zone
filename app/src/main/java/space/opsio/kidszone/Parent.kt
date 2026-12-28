@@ -1,0 +1,183 @@
+package space.opsio.kidszone
+
+import android.Manifest
+import android.app.NotificationManager
+import android.app.role.RoleManager
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings as SystemSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun Choices(options: List<String>, value: String, select: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { label -> FilterChip(value == label, { select(label) }, { Text(label) }) }
+    }
+}
+
+@Composable
+fun Parent(host: MainActivity) = with(host) {
+    var edit by remember { mutableStateOf<Profile?>(null) }
+    var start by remember { mutableStateOf<Profile?>(null) }
+    var minutes by remember { mutableIntStateOf(15) }
+    var pin by remember { mutableStateOf("") }
+    val prefs = state!!
+    val permissions = rememberLauncherForActivityResult(RequestPermission()) {
+        message = if (it) "Timer alerts enabled." else "Notifications are off. Warnings appear in Kids Zone only."
+    }
+    if (edit != null) {
+        Editor(host, edit!!) { edit = null }
+    } else if (start != null) {
+        val profile = start!!
+        Panel("Time for ${profile.name}") {
+            Text("Session length in minutes")
+            Choices(listOf("1", "5", "15", "30", "60"), minutes.toString()) { minutes = it.toInt() }
+            if (zone.owner.dedicated) Text("Managed Home will stay active until parent exit. This device should be dedicated to Kids Zone.")
+            else Text("Supervised use only. Home, Recents, Assistant, notifications, split screen and links can leave Kids Zone. The timer locks this launcher only.")
+            Field("Confirm parent PIN", pin, true, true) { pin = it }
+            Action("Start session", !busy && pin.isNotEmpty()) {
+                work { if (authenticate(pin, prefs.pin)) begin(profile, minutes) }
+            }
+            TextButton({ start = null; pin = "" }) { Text("Cancel") }
+        }
+    } else Panel("Parent controls") {
+        Text(if (zone.owner.dedicated) "Dedicated device • Managed mode" else "Shared device • Supervised only")
+        if (profiles.isEmpty()) Text("Create a child profile, then choose the apps they can open.")
+        profiles.forEach { profile ->
+            Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text(profile.name, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                    val count = apps.count { profile.allows(it.pkg, it.stamp) }
+                    Text(if (count == 1) "1 approved app" else "$count approved apps")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button({ start = profile }, enabled = count > 0) { Text("Start") }
+                        TextButton({ edit = profile }) { Text("Edit profile") }
+                    }
+                }
+            }
+        }
+        Action("Add child") { edit = Profile(name = "") }
+        Text("Security", style = MaterialTheme.typography.titleLarge)
+        TextButton({ page = "change" }) { Text("Change PIN and recovery code") }
+        if (canUseBiometrics()) {
+            Text("Every strong biometric enrolled on this device can end a session, including a child's.")
+            Field("PIN for biometric changes", pin, true, true) { pin = it }
+            Toggle("Biometric parent exit", prefs.biometric) { enabled ->
+                work {
+                    if (authenticate(pin, prefs.pin)) update { it.copy(biometric = enabled) }
+                    pin = ""
+                }
+            }
+        } else Text("Strong biometrics unavailable or not enrolled")
+        Toggle("Hide child names during switching", prefs.hideNames) { hide ->
+            work { update { it.copy(hideNames = hide) } }
+        }
+        Action("Export or restore profiles") { page = "backup" }
+        Text("Device checks", style = MaterialTheme.typography.titleLarge)
+        val notifications = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        Text("Timer alerts • " + if (notifications) "Allowed" else "Off")
+        if (!notifications) TextButton({
+            if (Build.VERSION.SDK_INT >= 33) permissions.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else startActivity(Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(SystemSettings.EXTRA_APP_PACKAGE, packageName))
+        }) { Text("Enable timer alerts") }
+        val role = getSystemService(RoleManager::class.java)
+        Text("Home role • " + when {
+            !role.isRoleAvailable(RoleManager.ROLE_HOME) -> "Unavailable"
+            role.isRoleHeld(RoleManager.ROLE_HOME) -> "Active"
+            else -> "Optional"
+        })
+        if (!zone.owner.dedicated) {
+            Text("Device owner unavailable. Keep a parent nearby. To undo a Home selection, choose your original launcher in Android's Home settings.")
+            TextButton({ zone.owner.enableHome(true); startActivity(Intent(SystemSettings.ACTION_HOME_SETTINGS)) }) { Text("Home settings") }
+        }
+        Text("Privacy & support", style = MaterialTheme.typography.titleLarge)
+        Text("Local storage only. Profiles share Android accounts and app data. No internet, accessibility or overlay access required. If locked out, use the recovery code stored off this device.")
+        Text("Android ${Build.VERSION.RELEASE} • ${apps.size} launchable apps • Lock task ${if (zone.owner.locked) "on" else "off"}")
+    }
+}
+
+@Composable
+private fun Editor(host: MainActivity, original: Profile, done: () -> Unit) = with(host) {
+    var draft by remember { mutableStateOf(original) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("All") }
+    var pin by remember { mutableStateOf("") }
+    var profilePin by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf("Apps") }
+    var deleting by remember { mutableStateOf(false) }
+    val selected = draft.apps
+    Panel(if (original.name.isBlank()) "Add child" else "Edit profile") {
+        Field("Child name", draft.name) { draft = draft.copy(name = it.take(32)) }
+        Choices(listOf("Apps", "Appearance", "Access"), tab) { tab = it }
+        when (tab) {
+            "Apps" -> {
+                Field("Search apps", query) { query = it }
+                Choices(listOf("All", "Approved", "Other"), filter) { filter = it }
+                apps.filter { app ->
+                    val allowed = draft.allows(app.pkg, app.stamp)
+                    (app.label.contains(query, true) || app.pkg.contains(query, true)) &&
+                        (filter == "All" || allowed == (filter == "Approved"))
+                }.forEach { app ->
+                    val allowed = draft.allows(app.pkg, app.stamp)
+                    Toggle(app.label, allowed) { on ->
+                        draft = draft.copy(apps = if (on) selected + (app.pkg to app.stamp) else selected - app.pkg)
+                    }
+                    if (allowed) Field("Category for ${app.label}", draft.groups[app.pkg].orEmpty()) {
+                        draft = draft.copy(groups = draft.groups + (app.pkg to it.take(24)))
+                    } else if (app.pkg in selected) Text("Review before approving this installation")
+                }
+                val missing = selected.keys - apps.map { it.pkg }.toSet()
+                if (missing.isNotEmpty()) Text("Unavailable • ${missing.joinToString()}")
+            }
+            "Appearance" -> {
+                Text("Opening category")
+                Choices(listOf("All") + draft.categories(), draft.startGroup.ifEmpty { "All" }) {
+                    draft = draft.copy(startGroup = if (it == "All") "" else it)
+                }
+                val colors = listOf("Forest", "Ocean", "Berry")
+                val fonts = listOf("Sans", "Serif", "Mono")
+                Choices(colors, colors[draft.theme]) { draft = draft.copy(theme = colors.indexOf(it)) }
+                Choices(fonts, fonts[draft.font]) { draft = draft.copy(font = fonts.indexOf(it)) }
+                Toggle("Reverse alphabetical order", draft.descending) { draft = draft.copy(descending = it) }
+                Toggle("Fullscreen", draft.fullscreen) { draft = draft.copy(fullscreen = it) }
+                Toggle("Pin approved camera first", draft.camera) { draft = draft.copy(camera = it) }
+                PhotoEditor(host, draft) { draft = it }
+            }
+            else -> {
+                Text("Switching to this child needs their PIN. Without one, a parent must approve.")
+                Field("Optional child PIN • 4–12 digits", profilePin, true, true) { profilePin = it }
+                if (draft.pin.isNotEmpty()) TextButton({ draft = draft.copy(pin = "") }) { Text("Remove existing child PIN") }
+                if (original.name.isNotBlank()) Toggle("Delete this profile", deleting) { deleting = it }
+            }
+        }
+        Field("Confirm parent PIN", pin, true, true) { pin = it }
+        Action(if (deleting) "Delete profile" else "Save profile", !busy && draft.name.isNotBlank() &&
+            pin.isNotEmpty() && (profilePin.isEmpty() || profilePin.length in 4..12)) {
+            work {
+                if (!authenticate(pin, state!!.pin)) return@work
+                if (deleting) zone.remove(original.id) else {
+                    val hash = if (profilePin.isBlank()) draft.pin else withContext(Dispatchers.Default) { Secrets.hash(profilePin) }
+                    zone.save(listOf(draft.copy(name = draft.name.trim(), pin = hash)))
+                }
+                profiles = zone.profiles()
+                done()
+            }
+        }
+        TextButton({ done() }) { Text("Cancel") }
+    }
+}

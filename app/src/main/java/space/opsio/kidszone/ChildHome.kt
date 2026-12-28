@@ -1,0 +1,109 @@
+package space.opsio.kidszone
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.delay
+
+@Composable
+fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host) {
+    var left by remember(session) { mutableLongStateOf(zone.left(session)) }
+    LaunchedEffect(session) {
+        while (left > 0) {
+            delay(250)
+            left = zone.left(session)
+        }
+    }
+    if (child == null || left <= 0 || (state!!.managed && !zone.owner.locked)) {
+        Panel(if (left <= 0) "Time is up" else "Session paused") {
+            Text("Ask a parent to unlock Kids Zone.")
+        }
+        return@with
+    }
+    val prefs = state!!
+    val seconds = (left + 999) / 1000
+    var destination by remember(child.id) { mutableStateOf<Profile?>(null) }
+    var input by remember { mutableStateOf("") }
+    val other = destination
+    if (other != null) {
+        Panel("Switch profile") {
+            Field(if (other.pin.isBlank()) "Parent PIN" else "Child PIN", input, true, true) { input = it }
+            Action("Switch", !busy && input.isNotBlank()) {
+                work {
+                    if (authenticate(input, other.pin.ifBlank { prefs.pin }) && zone.left(session) > 0) {
+                        update { it.copy(session = session.copy(id = other.id)) }
+                        if (prefs.managed) zone.owner.restrict(other)
+                    }
+                    input = ""
+                }
+            }
+            TextButton({ destination = null; input = "" }) { Text("Cancel") }
+        }
+        return@with
+    }
+    var group by remember(child.id) { mutableStateOf(child.startGroup.takeIf { it in child.categories() }.orEmpty()) }
+    val theme = listOf(pine, Color(0xff2258a5), Color(0xff853f73))[child.theme]
+    val family = listOf(FontFamily.SansSerif, FontFamily.Serif, FontFamily.Monospace)[child.font]
+    val camera = remember(child.camera, apps) { if (child.camera) zone.owner.camera() else null }
+    val visible = remember(apps, group, child) {
+        val allowed = apps.filter { child.allows(it.pkg, it.stamp) && (group.isEmpty() || child.groups[it.pkg] == group) }
+        (if (child.descending) allowed.reversed() else allowed).sortedByDescending { it.pkg == camera }
+    }
+    Box(Modifier.fillMaxSize().background(theme.copy(alpha = .08f))) {
+        if (child.photos.isNotEmpty()) {
+            val index = if (child.rotate) ((seconds - 1) / 60 % child.photos.size).toInt() else 0
+            Wallpaper(zone, child.photos[index], child.crop, Modifier.fillMaxSize())
+        }
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Surface(shape = RoundedCornerShape(26.dp), color = theme, contentColor = Color.White) {
+                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                    Text(if (prefs.managed) "KIDS ZONE" else "SUPERVISED", letterSpacing = 2.sp, fontSize = 12.sp)
+                    Text("Hello, ${child.name}!", fontFamily = family, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("%d:%02d left".format(seconds / 60, seconds % 60), fontSize = 20.sp, color = gold)
+                    if (seconds <= 60) Text("Wrap up soon • Last minute", color = gold)
+                }
+            }
+            if (child.categories().isNotEmpty()) Choices(listOf("All") + child.categories(), group.ifEmpty { "All" }) {
+                group = if (it == "All") "" else it
+            }
+            LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(visible, key = { it.pkg }) { item ->
+                    Surface(onClick = {
+                        val intent = packageManager.getLaunchIntentForPackage(item.pkg)
+                        if (intent != null && zone.left(session) > 0 && child.allows(item.pkg, zone.owner.stamp(item.pkg))) {
+                            try { startActivity(intent) }
+                            catch (_: android.content.ActivityNotFoundException) { message = "App unavailable" }
+                        } else message = "Ask a parent to review this app."
+                    }, color = Color.White, shape = RoundedCornerShape(22.dp)) {
+                        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Image(remember(item) { item.icon.toBitmap(144, 144).asImageBitmap() }, null, Modifier.size(62.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Text(item.label, color = ink, fontFamily = family, textAlign = TextAlign.Center, maxLines = 2)
+                        }
+                    }
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                profiles.forEachIndexed { index, profile ->
+                    if (profile.id != child.id) FilledTonalButton({ destination = profile }) {
+                        Text(if (prefs.hideNames) "Child ${index + 1}" else profile.name)
+                    }
+                }
+            }
+        }
+    }
+}

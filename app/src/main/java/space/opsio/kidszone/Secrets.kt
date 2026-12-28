@@ -1,0 +1,61 @@
+package space.opsio.kidszone
+
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Attempts(val count: Int = 0, val retryAt: Long = 0) {
+    fun allowed(now: Long) = now >= retryAt
+    fun fail(now: Long) = if (count >= 2) Attempts(0, now + 120_000) else Attempts(count + 1)
+}
+
+object Secrets {
+    private val random = SecureRandom()
+    private val magic = "KZ01".toByteArray()
+    private fun bytes(size: Int) = ByteArray(size).also(random::nextBytes)
+    fun recovery() = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes(18))
+
+    private fun derive(secret: String, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(secret.toCharArray(), salt, 600_000, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    fun hash(secret: String): String {
+        val salt = bytes(16)
+        return Base64.getEncoder().encodeToString(salt + derive(secret, salt))
+    }
+
+    fun matches(secret: String, hash: String): Boolean {
+        val data = Base64.getDecoder().decode(hash)
+        return data.size == 48 && MessageDigest.isEqual(data.copyOfRange(16, 48), derive(secret, data.copyOf(16)))
+    }
+
+    private fun cipher(mode: Int, pass: String, salt: ByteArray, iv: ByteArray) =
+        Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, SecretKeySpec(derive(pass, salt), "AES"), GCMParameterSpec(128, iv))
+            updateAAD(magic)
+        }
+
+    fun encrypt(pass: String, payload: ByteArray): ByteArray {
+        val salt = bytes(16)
+        val iv = bytes(12)
+        return magic + salt + iv + cipher(Cipher.ENCRYPT_MODE, pass, salt, iv).doFinal(payload)
+    }
+
+    fun decrypt(pass: String, file: ByteArray): ByteArray {
+        require(file.size >= 48 && file.copyOf(4).contentEquals(magic))
+        return cipher(Cipher.DECRYPT_MODE, pass, file.copyOfRange(4, 20), file.copyOfRange(20, 32))
+            .doFinal(file, 32, file.size - 32)
+    }
+}

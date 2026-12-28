@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="space.opsio.kzfixture">
+    <application android:label="KZ test target" android:testOnly="true" android:allowBackup="false">
+        <activity android:name=".Target" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="kzfixture" android:host="sample"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
