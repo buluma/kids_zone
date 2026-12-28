@@ -1,0 +1,245 @@
+package space.opsio.kidszone
+
+import java.time.DayOfWeek
+import java.time.DayOfWeek.*
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import org.junit.Assert.*
+import org.junit.Test
+
+class RulesTest {
+    private val nairobi = ZoneId.of("Africa/Nairobi")
+    private val ada = Profile(name = "Ada", apps = mapOf("paint" to 10L, "maths" to 20L),
+        groups = mapOf("paint" to "Art"))
+    private val paint = Target.App("paint", 10)
+    private val maths = Target.App("maths", 20)
+
+    private val bedtime = Window("Bedtime", DayOfWeek.entries.toSet(), LocalTime.of(21, 0), LocalTime.of(7, 0))
+    private val school = Window("School", setOf(MONDAY), LocalTime.of(8, 0), LocalTime.of(15, 0), setOf("maths"))
+    private val everyDay = DayOfWeek.entries.toSet()
+
+    /** 28 December 2026 is a Monday. */
+    private fun at(day: Int, hour: Int, minute: Int = 0, zone: ZoneId = nairobi) =
+        ZonedDateTime.of(2026, 12, day, hour, minute, 0, 0, zone)
+
+    private fun minutes(count: Long) = count * 60_000
+    private fun budgets(limits: Amounts) = DayOfWeek.entries.associateWith { limits }
+
+    private fun decide(target: Target = paint, rules: Rules = Rules(), now: ZonedDateTime = at(28, 16),
+        sessionLeft: Long? = null, used: Amounts? = Amounts(), bonus: Amounts = Amounts()) =
+        rules.decide(ada, target, now, sessionLeft, used, bonus)
+
+    // One test for each rule
+
+    @Test fun rule1EmergencyAndParentExitAreAlwaysAvailable() {
+        for (target in listOf(Target.Emergency, Target.ParentExit)) {
+            val decision = decide(target)
+            assertTrue(decision.allowed)
+            assertNull(decision.left)
+        }
+    }
+
+    @Test fun rule2UnapprovedReinstalledMissingAndBlockedAppsAreDenied() {
+        assertEquals(Reason.UNAPPROVED, decide(Target.App("game", 30)).reason)
+        assertEquals(Reason.UNAPPROVED, decide(Target.App("paint", 11)).reason)
+        assertEquals(Reason.UNAPPROVED, decide(Target.App("paint", null)).reason)
+        assertEquals(Reason.BLOCKED, decide(rules = Rules(blocked = setOf("paint"))).reason)
+        assertEquals(Reason.ALLOWED, decide(maths, Rules(blocked = setOf("paint"))).reason)
+    }
+
+    @Test fun rule3WindowsDenyAppsTheyDoNotAllow() {
+        val rules = Rules(windows = listOf(school))
+        val denied = decide(paint, rules, at(28, 9))
+        assertEquals(Reason.WINDOW, denied.reason)
+        assertEquals("School", denied.window)
+        assertFalse(denied.allowed)
+        assertTrue(decide(maths, rules, at(28, 9)).allowed)
+        assertTrue(decide(paint, rules, at(29, 9)).allowed)
+    }
+
+    @Test fun rule4ExpiredSessionIsDenied() {
+        assertEquals(Reason.SESSION, decide(sessionLeft = 0).reason)
+        assertTrue(decide(sessionLeft = 1).allowed)
+    }
+
+    @Test fun rule5UnrestrictedDaySkipsBudgets() {
+        val rules = Rules(unrestricted = setOf(MONDAY), budgets = budgets(Amounts(device = minutes(30))))
+        val used = Amounts(device = minutes(30))
+        assertTrue(decide(rules = rules, used = used).allowed)
+        assertFalse(decide(rules = rules, used = used, now = at(29, 16)).allowed)
+    }
+
+    @Test fun rule6EachBudgetDeniesWhenItRunsOut() {
+        fun reason(limits: Amounts, used: Amounts) = decide(rules = Rules(budgets = budgets(limits)), used = used).reason
+        val half = minutes(30)
+        assertEquals(Reason.APP_BUDGET, reason(Amounts(apps = mapOf("paint" to half)), Amounts(apps = mapOf("paint" to half))))
+        assertEquals(Reason.CATEGORY_BUDGET, reason(Amounts(categories = mapOf("Art" to half)), Amounts(categories = mapOf("Art" to half))))
+        assertEquals(Reason.DEVICE_BUDGET, reason(Amounts(device = half), Amounts(device = half)))
+        assertEquals(Reason.DEVICE_BUDGET, reason(Amounts(device = 0), Amounts()))
+        assertEquals(Reason.ALLOWED, reason(Amounts(apps = mapOf("maths" to 0L)), Amounts()))
+    }
+
+    // One test for each neighbouring pair
+
+    @Test fun rule1BeatsRule2AndEverythingElse() {
+        val rules = Rules(blocked = setOf("paint"), windows = listOf(bedtime), budgets = budgets(Amounts(device = 0)))
+        for (target in listOf(Target.Emergency, Target.ParentExit)) {
+            assertTrue(decide(target, rules, at(28, 22), sessionLeft = 0, used = null).allowed)
+        }
+        assertFalse(decide(paint, rules, at(28, 22), sessionLeft = 0, used = null).allowed)
+    }
+
+    @Test fun rule2BeatsRule3() {
+        val window = school.copy(apps = setOf("paint", "game"))
+        val rules = Rules(blocked = setOf("paint"), windows = listOf(window))
+        assertEquals(Reason.BLOCKED, decide(paint, rules, at(28, 9)).reason)
+        assertEquals(Reason.UNAPPROVED, decide(Target.App("game", 30), rules, at(28, 9)).reason)
+    }
+
+    @Test fun rule3BeatsRule4() {
+        assertEquals(Reason.WINDOW, decide(rules = Rules(windows = listOf(bedtime)), now = at(28, 22), sessionLeft = 0).reason)
+    }
+
+    @Test fun rule4BeatsRule5() {
+        assertEquals(Reason.SESSION, decide(rules = Rules(unrestricted = everyDay), sessionLeft = 0).reason)
+    }
+
+    @Test fun rule5DoesNotLiftBlocksOrWindows() {
+        val rules = Rules(blocked = setOf("maths"), windows = listOf(bedtime), unrestricted = everyDay)
+        assertEquals(Reason.BLOCKED, decide(maths, rules).reason)
+        assertEquals(Reason.WINDOW, decide(paint, rules, at(28, 22)).reason)
+    }
+
+    @Test fun rule5BeatsRule6() {
+        val rules = Rules(unrestricted = everyDay, budgets = budgets(Amounts(0, mapOf("Art" to 0L), mapOf("paint" to 0L))))
+        assertTrue(decide(rules = rules).allowed)
+    }
+
+    // PP-48: an overnight window belongs to the day it starts
+
+    @Test fun overnightWindowBelongsToTheDayItStarts() {
+        val rules = Rules(windows = listOf(bedtime.copy(days = setOf(FRIDAY))), unrestricted = setOf(SATURDAY))
+        fun allowed(day: Int, hour: Int, minute: Int = 0) = decide(rules = rules, now = at(day, hour, minute)).allowed
+        assertTrue(allowed(25, 6))
+        assertTrue(allowed(25, 20, 59))
+        assertFalse(allowed(25, 21))
+        assertFalse(allowed(25, 23, 59))
+        assertFalse(allowed(26, 0))
+        assertFalse(allowed(26, 6, 59))
+        assertTrue(allowed(26, 7))
+        assertTrue(allowed(26, 21))
+    }
+
+    @Test fun windowEndingWhenItStartsLastsAWholeDay() {
+        val rules = Rules(windows = listOf(Window("Grounded", setOf(MONDAY), LocalTime.NOON, LocalTime.NOON)))
+        assertTrue(decide(rules = rules, now = at(28, 11, 59)).allowed)
+        assertFalse(decide(rules = rules, now = at(28, 12)).allowed)
+        assertFalse(decide(rules = rules, now = at(29, 11, 59)).allowed)
+        assertTrue(decide(rules = rules, now = at(29, 12)).allowed)
+    }
+
+    // PP-49: every active window must allow the app
+
+    @Test fun overlappingWindowsMustAllAllowTheApp() {
+        val homework = Window("Homework", setOf(MONDAY), LocalTime.of(14, 0), LocalTime.of(17, 0), setOf("paint", "maths"))
+        for (windows in listOf(listOf(school, homework), listOf(homework, school))) {
+            val rules = Rules(windows = windows)
+            assertTrue(decide(maths, rules, at(28, 14, 30)).allowed)
+            assertEquals("School", decide(paint, rules, at(28, 14, 30)).window)
+            assertTrue(decide(paint, rules, at(28, 15, 30)).allowed)
+        }
+        val neither = Rules(windows = listOf(school.copy(apps = emptySet()), homework.copy(apps = emptySet())))
+        assertEquals("School", decide(maths, neither, at(28, 14, 30)).window)
+    }
+
+    // PP-50: time left runs to the earliest limit
+
+    @Test fun timeLeftIsTheEarliestLimit() {
+        val rules = Rules(windows = listOf(bedtime), budgets = budgets(Amounts(device = minutes(60))))
+        fun left(hour: Int, minute: Int, session: Long, usedMinutes: Long) =
+            decide(rules = rules, now = at(28, hour, minute), sessionLeft = minutes(session), used = Amounts(minutes(usedMinutes))).left
+        assertEquals(minutes(10), left(16, 0, session = 30, usedMinutes = 50))
+        assertEquals(minutes(5), left(16, 0, session = 5, usedMinutes = 50))
+        assertEquals(minutes(3), left(20, 57, session = 5, usedMinutes = 50))
+    }
+
+    @Test fun timeLeftIgnoresWindowsThatAllowTheApp() {
+        val rules = Rules(windows = listOf(school, bedtime))
+        assertEquals(minutes(60), decide(paint, rules, at(28, 7)).left)
+        assertEquals(minutes(14 * 60), decide(maths, rules, at(28, 7)).left)
+    }
+
+    @Test fun timeLeftOnAnUnrestrictedDayKeepsSessionAndWindows() {
+        val rules = Rules(windows = listOf(bedtime), unrestricted = everyDay, budgets = budgets(Amounts(device = minutes(1))))
+        assertEquals(minutes(60), decide(rules = rules, now = at(28, 20)).left)
+        assertEquals(minutes(20), decide(rules = rules, now = at(28, 20), sessionLeft = minutes(20)).left)
+    }
+
+    @Test fun timeLeftIsEmptyWithoutLimitsAndZeroWhenDenied() {
+        assertNull(decide().left)
+        assertEquals(0L, decide(sessionLeft = 0).left)
+        assertEquals(0L, decide(Target.App("game", 30)).left)
+    }
+
+    @Test fun timeLeftFindsAWeeklyWindowThatJustEnded() {
+        val now = at(28, 15)
+        assertEquals(minutes((7 * 24 - 7) * 60), decide(paint, Rules(windows = listOf(school)), now).left)
+    }
+
+    // Budgets and bonuses
+
+    @Test fun shortestBudgetWins() {
+        val rules = Rules(budgets = budgets(Amounts(minutes(60), mapOf("Art" to minutes(40)), mapOf("paint" to minutes(50)))))
+        val used = Amounts(minutes(10), mapOf("Art" to minutes(10)), mapOf("paint" to minutes(10)))
+        assertEquals(minutes(30), decide(rules = rules, used = used).left)
+        assertEquals(minutes(50), decide(maths, rules, used = used).left)
+    }
+
+    @Test fun bonusRaisesOnlyTheBudgetItNames() {
+        val rules = Rules(budgets = budgets(Amounts(device = minutes(30), apps = mapOf("paint" to minutes(10)))))
+        val appSpent = Amounts(device = minutes(10), apps = mapOf("paint" to minutes(10)))
+        val appBonus = Amounts(apps = mapOf("paint" to minutes(15)))
+        assertEquals(minutes(15), decide(rules = rules, used = appSpent, bonus = appBonus).left)
+        val deviceSpent = appSpent.copy(device = minutes(30))
+        assertEquals(Reason.DEVICE_BUDGET, decide(rules = rules, used = deviceSpent, bonus = appBonus).reason)
+        assertEquals(minutes(5), decide(maths, rules, used = deviceSpent, bonus = Amounts(device = minutes(5))).left)
+    }
+
+    @Test fun bonusNeverOverridesBedtimeOrCreatesALimit() {
+        val bonus = Amounts(device = minutes(60))
+        assertEquals(Reason.WINDOW, decide(rules = Rules(windows = listOf(bedtime)), now = at(28, 22), bonus = bonus).reason)
+        assertNull(decide(bonus = bonus).left)
+    }
+
+    @Test fun budgetsFollowTheWeekday() {
+        val rules = Rules(budgets = mapOf(MONDAY to Amounts(device = minutes(30)), SATURDAY to Amounts(device = minutes(90))))
+        assertEquals(minutes(30), decide(rules = rules, now = at(28, 16)).left)
+        assertEquals(minutes(90), decide(rules = rules, now = at(26, 16)).left)
+        assertNull(decide(rules = rules, now = at(29, 16)).left)
+    }
+
+    @Test fun unknownUsageDeniesOnlyAppsWithABudget() {
+        val rules = Rules(budgets = mapOf(MONDAY to Amounts(apps = mapOf("paint" to minutes(30)))), unrestricted = setOf(TUESDAY))
+        assertEquals(Reason.USAGE_UNKNOWN, decide(paint, rules, used = null).reason)
+        assertTrue(decide(maths, rules, used = null).allowed)
+        assertTrue(decide(paint, rules, at(29, 16), used = null).allowed)
+        assertFalse(decide(maths, Rules(budgets = budgets(Amounts(device = minutes(30)))), used = null).allowed)
+    }
+
+    // Clock
+
+    @Test fun windowsUseLocalTimeInTheCurrentZone() {
+        val rules = Rules(windows = listOf(bedtime))
+        val now = at(28, 20)
+        assertTrue(decide(rules = rules, now = now).allowed)
+        assertFalse(decide(rules = rules, now = now.withZoneSameInstant(ZoneId.of("Asia/Dubai"))).allowed)
+    }
+
+    @Test fun timeLeftCountsRealTimeAcrossADaylightSavingChange() {
+        val newYork = ZoneId.of("America/New_York")
+        val morning = Window("Morning", setOf(SUNDAY), LocalTime.of(8, 0), LocalTime.of(9, 0))
+        val beforeSpringForward = ZonedDateTime.of(2026, 3, 8, 0, 0, 0, 0, newYork)
+        assertEquals(minutes(7 * 60), decide(rules = Rules(windows = listOf(morning)), now = beforeSpringForward).left)
+    }
+}
