@@ -155,7 +155,7 @@ function details(child: Chosen, query: EventQuery): Markup {
   const most = child.apps[0]?.ms ?? 1;
   return html`<h2>${child.name}, last ${span(child.days.length)}</h2>
     <nav class="ranges" aria-label="Usage range">
-      ${[1, 7, 14, 30].map(range => html`<a href="${link({ child: child.id, range, day: query.day, type: query.type })}" ${range === child.days.length && html`aria-current="true"`}>${span(range)}</a>`)}
+      ${[1, 7, 14, 30].map(range => html`<a href="${link({ child: child.id, range, type: query.type })}" ${range === child.days.length && html`aria-current="true"`}>${span(range)}</a>`)}
     </nav>
     <div class="summary">
       <div>
@@ -207,7 +207,7 @@ function details(child: Chosen, query: EventQuery): Markup {
             )}
           </table>`
     }
-    <h2 id="events">${query.day ? longDate(query.day) : 'Latest events'}</h2>
+    <h2 id="events">${query.day ? longDate(query.day) : `Events, last ${span(child.days.length)}`}</h2>
     ${timeline(child, query)}`;
 }
 

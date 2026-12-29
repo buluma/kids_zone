@@ -280,3 +280,34 @@ describe('the last 24 hours', () => {
     expect(report(store, { child: child(), range: 7 }).chosen!.hours).toBeNull();
   });
 });
+
+test('events stay within the chosen range, unless a day is chosen', () => {
+  const wall = (ago: number) => now - ago * hour;
+  const event = (id: string, at: number, date: string, type = 'session.started') => ({
+    id,
+    profile: ada,
+    day: date,
+    at: { wall: at, zone: 'Africa/Nairobi', elapsed: 0, boot: 1, automatic: true },
+    data: { type, minutes: 30, managed: false },
+  });
+  send({
+    events: [
+      event('now', wall(1), '2026-12-28'),
+      event('refused', wall(2), '2026-12-28', 'app.refused'),
+      event('yesterday', wall(23), '2026-12-27'),
+      event('earlier yesterday', wall(25), '2026-12-27'),
+      event('first of 7', wall(6 * 24), '2026-12-22'),
+      event('too old', wall(7 * 24), '2026-12-21'),
+    ],
+  });
+  const ids = (query: Parameters<typeof report>[1]) =>
+    report(store, { child: child(), ...query }).chosen!.events.map(row => row.id);
+  expect(ids({ range: 1 })).toEqual(['now', 'refused', 'yesterday']);
+  expect(ids({ range: 7 })).toEqual(['now', 'refused', 'yesterday', 'earlier yesterday', 'first of 7']);
+  expect(ids({ range: 14 })).toContain('too old');
+  expect(ids({ range: 1, type: 'app.refused' })).toEqual(['refused']);
+  expect(ids({ range: 1, day: '2026-12-27' })).toEqual(['yesterday', 'earlier yesterday']);
+  expect(ids({ range: 7, limit: 2 })).toEqual(['now', 'refused']);
+  const { next } = report(store, { child: child(), range: 7, limit: 4 }).chosen!;
+  expect(ids({ range: 7, before: next })).toEqual(['first of 7']);
+});
