@@ -94,6 +94,9 @@ class Zone : Application() {
     /** Whether Kids Zone itself is on screen. Known without usage access. */
     @Volatile var atHome = false
 
+    /** Known only to this app, so nothing else can open parent controls without the PIN. Works once. */
+    var handover: String? = null
+
     override fun onCreate() {
         super.onCreate()
         noteStart()

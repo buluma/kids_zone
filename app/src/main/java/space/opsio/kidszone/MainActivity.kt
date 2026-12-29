@@ -11,8 +11,11 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import java.time.ZonedDateTime
+import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+
+private const val HANDOVER = "handover"
 
 /** A new PIN and recovery code that take effect only after the parent confirms storing the code. */
 class Issued(val code: String, val pin: String, val recovery: String)
@@ -48,6 +51,7 @@ class MainActivity : ComponentActivity() {
             photoId = it.getString("photoId").orEmpty()
             file = it.getString("file")?.let(android.net.Uri::parse)
         }
+        continueExit(intent)
         setContent { Launcher(this) }
     }
 
@@ -75,6 +79,14 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // Parent controls may still be open when a session starts by itself.
         if (intent.getBooleanExtra(STARTED, false)) closeParent()
+        continueExit(intent)
+    }
+
+    /** Opens parent controls after a parent exit that closed the screen where the parent entered the PIN. */
+    private fun continueExit(intent: Intent) {
+        if (zone.handover == null || intent.getStringExtra(HANDOVER) != zone.handover) return
+        zone.handover = null
+        page = "parent"
     }
 
     fun refresh() {
@@ -158,7 +170,14 @@ class MainActivity : ComponentActivity() {
         update { it.copy(session = null, managed = false).endAutomatic(ZonedDateTime.now()) }
         stopService(Intent(this, SessionTimer::class.java))
         SessionTimer.cancelAlarms(this)
+        val locked = zone.owner.locked
         devicePolicy { zone.owner.release() }
         page = "parent"
+        // Android closes Kids Zone when it leaves the lock allowlist or stops being the Home app.
+        if (locked) {
+            val code = UUID.randomUUID().toString()
+            zone.handover = code
+            zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(HANDOVER, code))
+        }
     }
 }
