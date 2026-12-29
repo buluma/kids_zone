@@ -31,7 +31,12 @@ data class Profile(
 }
 
 @Serializable
-data class Session(val id: String, val boot: Int, val deadline: Long, val duration: Long = 0) {
+data class Session(val id: String, val boot: Int, val deadline: Long, val duration: Long = 0,
+    val requirePinning: Boolean = false, val shared: Boolean = false) {
+    /** A saved request is never proof of a system lock. */
+    fun canOpenApps(managed: Boolean, locked: Boolean, pinned: Boolean, guarding: Boolean = false) =
+        if (managed) locked else if (shared) guarding else !requirePinning || pinned
+
     /** False when this only keeps the device locked until the next automatic start. */
     val timed get() = deadline > 0
 
@@ -56,6 +61,15 @@ data class Settings(
     /** Nothing starts by itself on this day. */
     @Serializable(with = LocalDateSerializer::class) val skipped: LocalDate? = null
 ) {
+    /** A prompt may outlive a PIN change or race an automatic start. Check again inside the settings edit. */
+    fun startSession(request: Session, authorized: Settings, managedDevice: Boolean, byBiometric: Boolean,
+        pinScreen: Boolean = true): Settings {
+        if (session != null || authorized.session != null || pin.isEmpty() || pin != authorized.pin) return this
+        if (byBiometric && (!biometric || !authorized.biometric)) return this
+        return copy(session = request.copy(shared = request.shared && !managedDevice,
+            requirePinning = pinScreen && !managedDevice && !request.shared), managed = managedDevice)
+    }
+
     /** Child profiles use their id, so no child PIN attempt affects the parent PIN or recovery code. */
     fun attempts(credential: String) =
         if (credential == PARENT) failures else otherFailures[credential] ?: Attempts()

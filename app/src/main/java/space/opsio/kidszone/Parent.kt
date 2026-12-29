@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -84,22 +85,42 @@ fun Parent(host: MainActivity, returnToSettings: Boolean) = with(host) {
         StartEditor(host) { starts = false }
     } else if (start != null) {
         val profile = start!!
+        val available = !zone.owner.dedicated && zone.sharedReady()
+        var shared by remember(profile.id, available) { mutableStateOf(available) }
+        var pinScreen by remember(profile.id) { mutableStateOf(true) }
+        var usePin by remember(profile.id) { mutableStateOf(false) }
+        val biometric = prefs.biometric && canUseBiometrics() && (shared || pinScreen || zone.owner.dedicated)
         Panel("Time for ${profile.name}") {
             if (first != null) Text("6 of 6 • Start your first session")
             SessionLength(host, choice) { choice = it }
             Availability(host, profile, usage(profile), now)
-            Text(if (zone.owner.dedicated) "Managed mode" else "Supervised mode",
-                fontWeight = FontWeight.Bold, color = if (zone.owner.dedicated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            Text(if (zone.owner.dedicated) "Managed mode" else if (shared) "Shared device" else if (pinScreen) "Screen pinning" else "Supervised mode",
+                fontWeight = FontWeight.Bold, color = if (zone.owner.dedicated || shared || pinScreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             if (zone.owner.dedicated) Text("Managed Home will stay active until parent exit. This device should be dedicated to Kids Zone.")
-            else Text("Supervised use only. Home, Recents, Assistant, notifications, split screen and links can leave Kids Zone. The timer locks this launcher only.")
+            else {
+                if (available) Toggle("Shared device", shared) { shared = it; pin = "" }
+                if (!shared) Toggle("Pin Kids Zone", pinScreen) { pinScreen = it; pin = "" }
+                if (shared) Text(SHARED_GUIDANCE)
+                else if (pinScreen) Text(PINNING_GUIDANCE)
+                else {
+                    val home = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
+                    Text(if (home) "Home returns to Kids Zone. Recents, notifications and links can still leave it."
+                        else "Home and Recents can leave Kids Zone. Enable pinning here or choose Kids Zone as Home under Settings.")
+                }
+            }
             if (profile.rules.budgets.isNotEmpty() && !zone.usageAccess())
                 Text("Usage access is off, so apps with a daily limit stay closed. Turn it on under Device checks.")
-            Field("Confirm parent PIN", pin, true, true) { pin = it }
-            Action("Start session", !busy && pin.isNotEmpty() && choice.length(ZonedDateTime.now()) != null) {
-                work {
-                    if (!authenticate(pin, prefs.pin, PARENT)) return@work
-                    val length = choice.length(ZonedDateTime.now())
-                    if (length == null) message = "That time has just passed. Choose another." else begin(profile, length)
+            if (biometric && !usePin) {
+                BiometricStart(host, prefs, profile, profile.name, choice, shared)
+                TextButton({ usePin = true }) { Text("Use parent PIN instead") }
+            } else {
+                Field("Confirm parent PIN", pin, true, true) { pin = it }
+                Action("Start session", !busy && pin.isNotEmpty() && choice.length(ZonedDateTime.now()) != null) {
+                    work {
+                        if (!authenticate(pin, prefs.pin, PARENT)) return@work
+                        val length = choice.length(ZonedDateTime.now())
+                        if (length == null) message = "That time has just passed. Choose another." else begin(profile, length, prefs, byBiometric = false, pinScreen = pinScreen, shared = shared)
+                    }
                 }
             }
             TextButton({ start = null; pin = "" }) { Text("Cancel") }
@@ -120,7 +141,7 @@ fun Parent(host: MainActivity, returnToSettings: Boolean) = with(host) {
                 }
             }
             if (section == "Home") {
-                Text(if (zone.owner.dedicated) "Dedicated device • Managed mode" else "Shared device • Supervised only")
+                Text(if (zone.owner.dedicated) "Dedicated device • Managed mode" else "Shared device • Screen pinning available")
                 if (today.held) {
                     Text("The clock was changed, so today's app time is still counting towards ${today.day?.date}. Turn on automatic time, or confirm that the date is right.")
                     Action("The date is right", !busy) { work { zone.changeUsage { it.confirmDate(zone.reading()) } } }
@@ -174,9 +195,9 @@ fun Parent(host: MainActivity, returnToSettings: Boolean) = with(host) {
                 Text("Security", style = MaterialTheme.typography.titleLarge)
                 TextButton({ page = "change" }) { Text("Change PIN and recovery code") }
                 if (canUseBiometrics()) {
-                    Text("Every strong biometric enrolled on this device can end a session, including a child's.")
+                    Text("Any strong biometric enrolled on this phone can start and end sessions and open parent controls, including a child’s.")
                     Field("PIN for biometric changes", pin, true, true) { pin = it }
-                    Toggle("Biometric parent exit", prefs.biometric) { enabled ->
+                    Toggle("Biometric access and session start", prefs.biometric) { enabled ->
                         work {
                             if (authenticate(pin, prefs.pin, PARENT)) update { it.copy(biometric = enabled) }
                             pin = ""
@@ -223,7 +244,15 @@ private fun DeviceChecks(host: MainActivity, requestAlerts: () -> Unit) = with(h
         else -> "Optional"
     })
     if (!zone.owner.dedicated) {
-        Text("Device owner unavailable. Keep a parent nearby. To undo a Home selection, choose your original launcher in Android's Home settings.")
+        Text("Shared device • " + if (zone.sharedReady()) "Ready for quick start" else "Needs Usage access and Appear on top")
+        Text(SHARED_GUIDANCE)
+        if (!SystemSettings.canDrawOverlays(host)) TextButton({
+            try { startActivity(Intent(SystemSettings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri())) }
+            catch (_: android.content.ActivityNotFoundException) { notifyParent("Search Android Settings for Appear on top.", Notice.WARNING) }
+        }) { Text("Allow Kids Zone to appear on top") }
+        Text("Optional accessibility support detects app switches sooner. Kids Zone checks window package names during shared sessions without reading screen content.")
+        TextButton({ startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("Accessibility settings") }
+        Text("Optional for multi-app use. Choose Kids Zone as Home to return here with the Home button. Recents and links can still leave it. This stays in effect after a session until you select your original launcher.")
         TextButton({ zone.owner.enableHome(true); startActivity(Intent(SystemSettings.ACTION_HOME_SETTINGS)) }) { Text("Home settings") }
     }
 }

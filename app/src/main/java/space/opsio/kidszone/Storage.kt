@@ -1,6 +1,8 @@
 package space.opsio.kidszone
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings.Global
@@ -93,6 +95,8 @@ class Zone : Application() {
 
     /** Whether Kids Zone itself is on screen. Known without usage access. */
     @Volatile var atHome = false
+    var guarding by androidx.compose.runtime.mutableStateOf<Session?>(null)
+    var windowChanged: ((String) -> Unit)? = null
 
     /** Known only to this app, so nothing else can open parent controls without the PIN. Works once. */
     var handover: String? = null

@@ -1,5 +1,6 @@
 package space.opsio.kidszone
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -20,23 +21,35 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host) {
+    var pinned by remember(session) { mutableStateOf(session.requirePinning && zone.owner.pinned) }
     var left by remember(session) { mutableLongStateOf(zone.left(session)) }
     LaunchedEffect(session) {
         while (left > 0) {
             delay(250)
             left = zone.left(session)
+            if (session.requirePinning) pinned = zone.owner.pinned
         }
     }
-    if (child == null || left <= 0 || (state!!.managed && !zone.owner.locked)) {
+    val prefs = state!!
+    val canOpen = session.canOpenApps(prefs.managed, prefs.managed && zone.owner.locked, pinned, zone.guarding == session)
+    if (child == null || left <= 0 || ((prefs.managed || session.shared) && !canOpen)) {
         Panel(if (!session.timed) "Kids Zone is locked" else if (left <= 0) "Time is up" else "Session paused") {
             Text(if (session.timed && left <= 0) "🌙  ✨" else "🔒", fontSize = 54.sp)
-            Text("Ask a parent to unlock Kids Zone.")
+            if (session.shared && left > 0) Text("Waiting for shared protection. If this continues, ask a parent to check Usage access and Appear on top.")
+            else Text("Ask a parent to unlock Kids Zone.")
             Text("Parents can tap Parent exit below.")
             if (left <= 0 && zone.owner.dedicated) state!!.nextAutomatic(ZonedDateTime.now())?.let { Text("Opens again ${it.span.describe(host)}.") }
         }
         return@with
     }
-    val prefs = state!!
+    if (!canOpen) {
+        Panel("Screen not pinned") {
+            Text("Keep the phone with a parent. Confirm the Android prompt to open apps. The timer is still running.")
+            Text("If no prompt appears, check Pin app in Android settings. Use Parent exit to end this session.")
+            Action("Request screen pinning") { requestPinning() }
+        }
+        return@with
+    }
     val seconds = (left + 999) / 1000
     var destination by remember(child.id) { mutableStateOf<Profile?>(null) }
     var input by remember { mutableStateOf("") }
@@ -105,7 +118,7 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                     Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text(if (prefs.managed) "KIDS ZONE" else "SUPERVISED", letterSpacing = 2.sp, fontSize = 12.sp)
+                            Text(if (prefs.managed) "KIDS ZONE" else if (session.shared) "SHARED DEVICE" else if (pinned) "SCREEN PINNED" else "SUPERVISED", letterSpacing = 2.sp, fontSize = 12.sp)
                             Text("Hello, ${child.name}!", fontFamily = family, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                             Text("${countdown(seconds)} left", fontSize = 20.sp, color = gold)
                             if (seconds <= 60) Text("Wrap up soon • Last minute", color = gold)
@@ -133,6 +146,11 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                 val closed = shown.takeIf { !it.allowed }
                 val limit = shown.left?.takeIf { shown.allowed && it < left - 1000 }
                 Surface(onClick = {
+                    if (session.shared && (zone.guarding != session || !zone.sharedReady())) return@Surface
+                    if (session.requirePinning && !zone.owner.pinned) {
+                        pinned = false
+                        return@Surface
+                    }
                     val intent = packageManager.getLaunchIntentForPackage(item.pkg)
                     val decision = decide(item.pkg, zone.owner.stamp(item.pkg), ZonedDateTime.now())
                     if (!decision.allowed) zone.note(child.id, AppRefused(item.pkg, decision.reason, decision.window),
@@ -144,7 +162,11 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                     else if (intent == null) notifyParent("Ask a parent to review this app", Notice.WARNING)
                     else try {
                         message = ""
+                        // A normal launcher starts a separate task, which screen pinning blocks.
+                        if (session.requirePinning) intent.removeFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         startActivity(intent)
+                    } catch (_: SecurityException) {
+                        notifyParent("Android blocked this app.", Notice.WARNING)
                     } catch (_: android.content.ActivityNotFoundException) { notifyParent("App unavailable", Notice.ERROR) }
                 }, color = Color.White, shape = RoundedCornerShape(22.dp)) {
                     Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

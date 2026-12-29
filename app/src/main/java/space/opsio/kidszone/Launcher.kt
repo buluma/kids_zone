@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -205,7 +206,9 @@ private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
     var pin by remember { mutableStateOf("") }
     val signal = remember { CancellationSignal() }
     DisposableEffect(Unit) { onDispose { signal.cancel() } }
+    val biometrics = settings.biometric && canUseBiometrics()
     Panel(if (settings.session == null) "Welcome back" else "Parent access") {
+        if (settings.session == null && biometrics && file == null) QuickStart(host, settings)
         Text(when {
             settings.session != null -> "Enter your PIN to end the session and open parent controls."
             profiles.isEmpty() -> "Enter your PIN to add your first child."
@@ -218,7 +221,21 @@ private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
                 pin = ""
             }
         }
-        if (settings.biometric && canUseBiometrics()) {
+        val active = settings.session
+        if (active != null && !settings.managed && !active.requirePinning && !active.shared && zone.left(active) > 0) {
+            Text(PINNING_GUIDANCE)
+            Action("Pin current session", pin.isNotEmpty() && !busy) {
+                work {
+                    val allowed = authenticate(pin, settings.pin, PARENT)
+                    pin = ""
+                    if (!allowed || zone.left(active) <= 0) return@work
+                    update { if (it.session == active && !it.managed) it.copy(session = active.copy(requirePinning = true)) else it }
+                    page = "locked"
+                    requestPinning()
+                }
+            }
+        }
+        if (biometrics) {
             TextButton({
                 BiometricPrompt.Builder(host).setTitle("Parent access")
                     .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
@@ -231,6 +248,75 @@ private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
             }) { Text("Use biometrics") }
         }
         TextButton({ page = "recover"; message = "" }) { Text("Use recovery code") }
+    }
+}
+
+@Composable
+private fun QuickStart(host: MainActivity, settings: Settings) = with(host) {
+    val eligible = remember(profiles, apps) {
+        profiles.withIndex().filter { (_, profile) -> apps.any { profile.allows(it.pkg, it.stamp) } }
+    }
+    if (eligible.isEmpty()) return@with
+    var selected by remember { mutableStateOf(eligible.first().value.id) }
+    var duration by remember { mutableStateOf(welcomeDurations.values.first()) }
+    val child = eligible.firstOrNull { it.value.id == selected } ?: eligible.first()
+    fun label(entry: IndexedValue<Profile>) = if (settings.hideNames) "Child ${entry.index + 1}" else entry.value.name
+    if (eligible.size > 1) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            eligible.forEach { entry ->
+                FilterChip(entry == child, { selected = entry.value.id }, { Text(label(entry)) })
+            }
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        welcomeDurations.forEach { (label, choice) ->
+            FilterChip(duration == choice, { duration = choice }, { Text(label) })
+        }
+    }
+    val shared = !zone.owner.dedicated && zone.sharedReady()
+    BiometricStart(host, settings, child.value, label(child), duration, shared)
+    if (shared) Text(SHARED_GUIDANCE)
+    else if (!zone.owner.dedicated) Text("Confirm Android’s pin prompt. Wait for SCREEN PINNED. Android’s unpin gesture can still exit.",
+        style = MaterialTheme.typography.bodyMedium)
+    HorizontalDivider()
+    Text("Manage Kids Zone", style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+fun BiometricStart(host: MainActivity, settings: Settings, child: Profile, label: String, choice: SessionChoice, shared: Boolean) = with(host) {
+    var pending by remember { mutableStateOf<CancellationSignal?>(null) }
+    DisposableEffect(child.id, choice, generation, shared) {
+        onDispose { pending?.cancel(); pending = null }
+    }
+    Action("Start session", !busy && pending == null && choice.length(ZonedDateTime.now()) != null) {
+        val duration = choice.length(ZonedDateTime.now()) ?: return@Action
+        val signal = CancellationSignal()
+        val currentGeneration = generation
+        pending = signal
+        message = ""
+        BiometricPrompt.Builder(host)
+            .setTitle("Start session")
+            .setSubtitle("$label • ${sessionDuration(duration)}")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setNegativeButton("Cancel", mainExecutor) { _, _ -> if (pending === signal) pending = null }
+            .build().authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationError(code: Int, error: CharSequence) {
+                    if (pending !== signal) return
+                    pending = null
+                    if (code != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && code != BiometricPrompt.BIOMETRIC_ERROR_CANCELED)
+                        notifyParent(error.toString(), Notice.WARNING)
+                }
+
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (pending !== signal || signal.isCanceled || generation != currentGeneration) return
+                    pending = null
+                    work {
+                        val length = choice.length(ZonedDateTime.now())
+                        if (length == null) message = "That time has just passed. Choose another."
+                        else begin(child, length, settings, byBiometric = true, shared = shared)
+                    }
+                }
+            })
     }
 }
 
@@ -249,14 +335,30 @@ suspend fun MainActivity.confirm(issued: Issued) {
     page = "locked"
 }
 
-suspend fun MainActivity.begin(child: Profile, length: Long) {
-    val session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + length, length)
+const val PINNING_GUIDANCE = "Confirm Android’s prompt and check for SCREEN PINNED before handing over. Home and Recents are blocked while pinned. Android’s unpin gesture can exit without the parent PIN. Require the device lock to unpin. Some apps cannot open while pinned. Use Back to return. The timer cannot close other apps."
+
+suspend fun MainActivity.begin(child: Profile, length: Long, authorized: Settings, byBiometric: Boolean,
+    pinScreen: Boolean = true, shared: Boolean = false) {
     val managed = zone.owner.dedicated
-    update { it.copy(session = session, managed = managed) }
+    if (shared && !zone.sharedReady()) {
+        notifyParent("Check Usage access and Appear on top before starting.", Notice.WARNING)
+        return
+    }
+    val request = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + length, length, shared = shared)
+    var started = false
+    update { previous ->
+        previous.startSession(request, authorized, managed, byBiometric, pinScreen).also { started = it !== previous }
+    }
+    if (!started) {
+        notifyParent("Session or security settings changed. Try again.", Notice.WARNING)
+        return
+    }
+    val session = checkNotNull(state!!.session)
     page = "locked"
     zone.note(child.id, SessionStarted(((length + 59_999) / 60_000).toInt(), managed))
     zone.beginUsage(session)
     zone.measure(child, session)
     if (managed) devicePolicy { zone.owner.enter(this, child) }
     startTimer()
+    if (session.requirePinning) requestPinning()
 }

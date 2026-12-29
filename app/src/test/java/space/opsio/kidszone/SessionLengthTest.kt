@@ -12,6 +12,12 @@ class SessionLengthTest {
     private fun at(hour: Int, minute: Int = 0, second: Int = 0) =
         ZonedDateTime.of(2026, 12, 28, hour, minute, second, 0, ZoneId.of("Africa/Nairobi"))
 
+    @Test fun welcomePickerDefaultsToThirtyMinutesAndStopsAtThreeHours() {
+        assertEquals(listOf(30 * minute, hour, 2 * hour, 3 * hour),
+            welcomeDurations.values.map { it.length(at(10)) })
+        assertEquals(3 * hour, welcomeDurations.getValue("3 hr").length(at(10)))
+    }
+
     @Test fun typedMinutesHaveLimits() {
         assertEquals(minute, sessionMinutes("1"))
         assertEquals(95 * minute, sessionMinutes("95"))

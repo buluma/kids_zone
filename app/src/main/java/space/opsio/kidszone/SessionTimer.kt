@@ -36,6 +36,15 @@ class SessionTimer : Service() {
         }
         scope.launch {
             zone.settings.collectLatest { state ->
+                val session = state.session ?: return@collectLatest
+                if (session.shared && !state.managed) {
+                    val child = zone.profiles().find { it.id == session.id }
+                    SharedGuard(zone, session, child, ::showHome).watch()
+                }
+            }
+        }
+        scope.launch {
+            zone.settings.collectLatest { state ->
                 val session = state.session
                 cancelAlarms(this@SessionTimer)
                 nextGuard = 0
@@ -86,6 +95,10 @@ class SessionTimer : Service() {
                 } finally {
                     // Runs last so measuring never delays closing the child's apps.
                     usage?.finish()
+                }
+                if (session.shared && !state.managed) {
+                    notices.notify(1, notice("timer", "Waiting for a parent"))
+                    awaitCancellation()
                 }
                 if (state.managed && zone.owner.dedicated) notices.notify(1, notice("timer", "Waiting for a parent"))
                 // A managed device stays locked until a parent ends the session or the next one starts by itself.

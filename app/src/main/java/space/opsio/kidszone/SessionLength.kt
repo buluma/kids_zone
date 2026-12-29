@@ -35,6 +35,13 @@ data class SessionChoice(val minutes: String = "15", val until: LocalTime? = nul
     fun length(now: ZonedDateTime) = if (until == null) sessionMinutes(minutes) else sessionUntil(until, now)
 }
 
+internal val welcomeDurations = mapOf(
+    "30 min" to SessionChoice("30"),
+    "1 hr" to SessionChoice("60"),
+    "2 hr" to SessionChoice("120"),
+    "3 hr" to SessionChoice("180")
+)
+
 @Composable
 fun SessionLength(host: MainActivity, choice: SessionChoice, set: (SessionChoice) -> Unit) {
     val now by produceState(ZonedDateTime.now()) {

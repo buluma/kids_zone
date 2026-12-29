@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         zone.atHome = true
+        zone.owner.returnedHome()
         zone.noteAccess()
         refresh()
     }
@@ -111,7 +112,7 @@ class MainActivity : ComponentActivity() {
             if (active != null) zone.measure(active, current!!)
             if (settings.managed && zone.owner.dedicated) zone.owner.enter(this@MainActivity, active)
             // A managed device needs the timer after time is up too, because it keeps the device locked.
-            if (current != null && (zone.left(current) > 0 || settings.managed && zone.owner.dedicated)) startTimer()
+            if (current != null && (zone.left(current) > 0 || current.shared || settings.managed && zone.owner.dedicated)) startTimer()
             profiles = children
             state = settings
             apps = withContext(Dispatchers.IO) { zone.owner.installed() }
@@ -174,13 +175,28 @@ class MainActivity : ComponentActivity() {
         startForegroundService(Intent(this, SessionTimer::class.java))
     }
 
+    fun requestPinning() {
+        if (!zone.atHome || zone.owner.dedicated || zone.owner.pinned || zone.owner.locked) return
+        if (state?.session?.requirePinning != true) return
+        message = ""
+        try {
+            startLockTask()
+        } catch (e: SecurityException) {
+            notifyParent("Android refused screen pinning. Check Pin app in Android settings.", Notice.ERROR)
+        }
+    }
+
     suspend fun endSession() {
+        val unpin = state?.session?.requirePinning == true && !zone.owner.dedicated && zone.owner.pinned
         state?.session?.let(zone::noteEnd)
         update { it.copy(session = null, managed = false).endAutomatic(ZonedDateTime.now()) }
         stopService(Intent(this, SessionTimer::class.java))
         SessionTimer.cancelAlarms(this)
         val locked = zone.owner.locked
-        devicePolicy { zone.owner.release() }
+        devicePolicy {
+            if (unpin) stopLockTask()
+            zone.owner.release()
+        }
         page = "parent"
         // Android closes Kids Zone when it leaves the lock allowlist or stops being the Home app.
         if (locked) {

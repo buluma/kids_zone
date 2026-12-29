@@ -88,6 +88,7 @@ class HistoryTest {
             see("Parent controls")
             press("Start")
             see("Time for Ada")
+            if (!zone.owner.dedicated) ScreenDriver(device).toggle("Pin Kids Zone")
             pin("135790")
             press("Start session")
             see("Hello, Ada!")

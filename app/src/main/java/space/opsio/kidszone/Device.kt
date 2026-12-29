@@ -29,6 +29,8 @@ class Device(private val app: Zone) {
     var emergencyActive = false
         private set
     val dedicated get() = policy.isDeviceOwnerApp(app.packageName)
+    val pinned get() = app.getSystemService(ActivityManager::class.java).lockTaskModeState ==
+        ActivityManager.LOCK_TASK_MODE_PINNED
     val locked get() = app.getSystemService(ActivityManager::class.java).lockTaskModeState ==
         ActivityManager.LOCK_TASK_MODE_LOCKED
 
@@ -148,6 +150,10 @@ class Device(private val app: Zone) {
 
     /** Any phone call. Locking the device would hide its call screen. */
     val inCall get() = app.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_IN_CALL
+
+    fun returnedHome() {
+        if (!dedicated) emergencyActive = false
+    }
 
     fun emergency(activity: Activity) {
         val intent = Intent(DIAL_EMERGENCY)
