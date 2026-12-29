@@ -74,14 +74,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // Parent controls may still be open when a session starts by itself.
-        if (intent.getBooleanExtra(STARTED, false)) page = "locked"
+        if (intent.getBooleanExtra(STARTED, false)) closeParent()
     }
 
     fun refresh() {
         refresh?.cancel()
         refresh = lifecycleScope.launch {
             optional(zone::report) {
-                if (zone.startAutomatic() != null) page = "locked"
+                if (zone.startAutomatic() != null) closeParent()
                 zone.setStartAlarm()
             }
             val settings = zone.settings.first()
@@ -101,8 +101,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        activeWork?.cancel()
         refresh?.cancel()
+        closeParent()
+    }
+
+    /** Leaves nothing a child should not see, such as a new recovery code. */
+    private fun closeParent() {
+        activeWork?.cancel()
         generation++
         page = "locked"
         message = ""

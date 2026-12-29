@@ -10,8 +10,10 @@ import androidx.test.uiautomator.UiDevice
 import java.time.DayOfWeek
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
@@ -102,5 +104,57 @@ class ManagedSessionTest {
             zone.owner.release()
             zone.remove(child.id)
         }
+    }
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val zone = instrumentation.targetContext.applicationContext as Zone
+
+    /** Runs with a start that is due now but has not happened yet. */
+    private fun withDueStart(block: suspend (ScreenDriver) -> Unit) = runBlocking {
+        assumeTrue("Not a managed device", zone.owner.dedicated)
+        check(zone.profiles().isEmpty() && zone.settings.first() == Settings()) { "Run on an empty test installation" }
+        val child = Profile(name = "Ada")
+        try {
+            zone.save(listOf(child))
+            zone.change { it.copy(pin = Secrets.hash("135790")) }
+            block(ScreenDriver(UiDevice.getInstance(instrumentation)))
+        } finally {
+            zone.change { Settings() }
+            zone.setStartAlarm()
+            zone.owner.release()
+            zone.remove(child.id)
+        }
+    }
+
+    private suspend fun makeDue() {
+        val now = ZonedDateTime.now().toLocalTime()
+        val child = zone.profiles().single().id
+        zone.change { it.copy(starts = listOf(AutoStart(child, DayOfWeek.entries.toSet(), now.minusMinutes(1), now.plusHours(1)))) }
+    }
+
+    @Test fun aSavedStartLocksTheDeviceEvenIfKidsZoneIsLeftAtOnce() = withDueStart { screen ->
+        makeDue()
+        // Leaving Kids Zone cancels everything it still had to do after this.
+        assertNotNull(zone.startAutomatic())
+        screen.await("Hello, Ada!", 20_000)
+        withTimeoutOrNull(10_000) { while (!zone.owner.locked) delay(200) }
+        assertTrue(zone.owner.locked)
+    }
+
+    @Test fun aStartHidesANewRecoveryCode() = withDueStart { screen ->
+        zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        screen.await("Welcome back")
+        screen.enter("Parent PIN", "135790")
+        screen.press("Unlock")
+        screen.await("Parent controls", 90_000)
+        screen.press("Change PIN and recovery code")
+        screen.enter("Current PIN", "135790")
+        screen.enter("Parent PIN • 6–12 digits", "246800")
+        screen.enter("Repeat PIN", "246800")
+        screen.press("Save PIN")
+        screen.await("Your recovery code", 120_000)
+        makeDue()
+        instrumentation.runOnMainSync { zone.notes.launch(Dispatchers.Main) { zone.followStarts() } }
+        screen.await("Hello, Ada!", 20_000)
     }
 }

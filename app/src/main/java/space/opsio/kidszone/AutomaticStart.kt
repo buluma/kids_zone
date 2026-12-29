@@ -79,7 +79,10 @@ fun Settings.dueStart(now: ZonedDateTime, log: UsageLog, reading: Reading): Auto
     return automatic(now)
 }
 
-/** Saves the session that is due and returns its child, or null when nothing should start now. */
+/**
+ * Starts the session that is due and returns its child, or null when nothing should start now. Always finishes, even
+ * if the caller is cancelled, because a saved session without its timer would leave the device unlocked.
+ */
 suspend fun Zone.startAutomatic(): Profile? = withContext(NonCancellable) {
     val before = settings.first()
     if (!owner.dedicated || before.starts.isEmpty() || before.session?.let { left(it) > 0 } == true) return@withContext null
@@ -96,6 +99,8 @@ suspend fun Zone.startAutomatic(): Profile? = withContext(NonCancellable) {
         if (started) it.copy(session = session, managed = true) else it
     }
     if (!started) return@withContext null
+    startForegroundService(Intent(this@startAutomatic, SessionTimer::class.java))
+    owner.prepare(child)
     before.session?.let(::noteEnd)
     note(child.id, SessionStarted(((length + 59_999) / 60_000).toInt(), managed = true, automatic = true))
     beginUsage(session, currentScreen())
@@ -104,9 +109,7 @@ suspend fun Zone.startAutomatic(): Profile? = withContext(NonCancellable) {
 
 /** Starts what is due while Kids Zone may not be on screen, then waits for the next one. */
 suspend fun Zone.followStarts() {
-    startAutomatic()?.let { child ->
-        startForegroundService(Intent(this, SessionTimer::class.java))
-        owner.prepare(child)
+    if (startAutomatic() != null) {
         // The session timer opens Kids Zone as soon as someone unlocks the screen.
         if (!owner.screenLocked) startActivity(Intent(this, MainActivity::class.java).putExtra(STARTED, true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
