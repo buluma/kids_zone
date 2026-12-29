@@ -9,11 +9,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.work.WorkManager
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.junit.After
 import org.junit.Assert.*
@@ -47,6 +51,23 @@ class FamilyTest {
         zone.profiles().forEach { zone.remove(it.id) }
     }
 
+    /**
+     * Pairs, then stops the background sending that pairing starts and undoes what it already sent. Android runs it at
+     * once on Wi-Fi that is not metered, and a test has to count only its own batches.
+     */
+    private suspend fun pairAlone(code: String = "ABCDE-FGHJK") {
+        assertEquals(Paired.YES, zone.pair(address, code))
+        withContext(Dispatchers.IO) {
+            val work = WorkManager.getInstance(zone)
+            assertEquals(1, work.getWorkInfosForUniqueWork("family").get().size)
+            work.cancelUniqueWork("family").result.get()
+        }
+        zone.syncing.withLock {
+            sent.clear()
+            zone.history.unsendAll()
+        }
+    }
+
     private fun event(id: String) = event(child.id, LockRestored, id, zone.reading(), zone.reading().date)
     private fun batches() = sent.filter { it.first.endsWith("/v1/sync") }
     private fun JsonObject.ids() = getValue("events").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
@@ -59,7 +80,7 @@ class FamilyTest {
 
     @Test fun eachEventIsSentUntilTheServerHasIt() = runBlocking {
         zone.history.add(listOf(event("one")))
-        assertEquals(Paired.YES, zone.pair(address, "ABCDE-FGHJK"))
+        pairAlone()
         answer = { throw IOException("offline") }
         zone.sync()
         assertEquals(Trouble.OFFLINE, zone.family.first().trouble)
@@ -82,7 +103,7 @@ class FamilyTest {
     }
 
     @Test fun aLongAbsenceIsSentInSeveralBatches() = runBlocking {
-        zone.pair(address, "ABCDE-FGHJK")
+        pairAlone()
         zone.history.add((1..1100).map { event("event $it") })
         zone.sync()
         val ids = batches().flatMap { it.third.ids() }
@@ -93,7 +114,7 @@ class FamilyTest {
 
     @Test fun secretsStayOnTheDevice() = runBlocking {
         zone.change { it.copy(pin = "parent-pin-hash", recovery = "recovery-hash") }
-        zone.pair(address, "ABCDE-FGHJK")
+        pairAlone()
         zone.sync()
         val body = batches().single().third.toString()
         assertTrue(child.id in body)
@@ -114,7 +135,7 @@ class FamilyTest {
     }
 
     @Test fun aRevokedDeviceStopsAndASecondPairingSendsEverythingAgain() = runBlocking {
-        zone.pair(address, "ABCDE-FGHJK")
+        pairAlone()
         zone.history.add(listOf(event("one")))
         zone.sync()
         answer = { Answer(401, "") }
@@ -125,7 +146,7 @@ class FamilyTest {
         zone.sync()
         assertEquals(count, batches().size)
         answer = { Answer(200, """{"stored":1}""") }
-        zone.pair(address, "ABCDE-FGHJK")
+        pairAlone()
         zone.sync()
         assertTrue("one" in batches().last().third.ids())
     }
@@ -235,9 +256,10 @@ class FamilyTest {
         zone.beginUsage(session)
         zone.changeUsage { it.give(child.id, Amounts(device = 60_000)) }
         zone.history.add((1..700).map { event("real $it") })
-        assertEquals(Paired.YES, zone.pair(address, arguments.getString("familyCode")!!))
+        pairAlone(arguments.getString("familyCode")!!)
+        answers.clear()
         zone.sync()
-        assertEquals(answers.toString(), listOf(200, 200, 200), answers.map { it.status })
+        assertEquals(answers.toString(), listOf(200, 200), answers.map { it.status })
         assertNull(zone.family.first().trouble)
         assertEquals(0, zone.history.waiting())
     }
