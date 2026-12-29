@@ -111,7 +111,7 @@ class HistoryTest {
 
             press("Activity")
             press("History")
-            see("Session started • 15 min")
+            see("Session started • 30 min")
             see("Tried to open Calendar • Paused by a parent")
             see("Wrong parent PIN")
             see("Session ended • By a parent")

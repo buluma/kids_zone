@@ -164,7 +164,7 @@ fun Span.describe(context: Context) = "${day.dayOfWeek.short()} ${context.clock(
 fun AutomaticStarts(host: MainActivity, edit: () -> Unit) = with(host) {
     Text("Automatic start", style = MaterialTheme.typography.titleLarge)
     if (!zone.owner.dedicated) {
-        Text("Sessions can start by themselves only on a managed device.")
+        Text("Requires a managed device.")
         return@with
     }
     val prefs = state!!
@@ -192,7 +192,7 @@ fun StartEditor(host: MainActivity, done: () -> Unit) = with(host) {
     fun replace(index: Int, start: AutoStart) { draft = draft.mapIndexed { i, old -> if (i == index) start else old } }
     val leave = rememberEditorExit(draft != state!!.starts, busy, done)
     Panel("Automatic start") {
-        Text("A session starts at the first time and ends at the second. Afterwards the device stays locked until the next one or a parent exit. Rules and daily limits still apply.")
+        Text("Rules and limits still apply. Between sessions, only a parent can unlock the device.")
         draft.forEachIndexed { index, start ->
             Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

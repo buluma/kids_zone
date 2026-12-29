@@ -14,7 +14,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-const val SHARED_GUIDANCE = "Shared device opens approved apps normally. Usage access detects other apps and Appear on top covers them while Kids Zone returns. Some screens may appear briefly or escape detection. Keep a parent nearby."
+const val SHARED_GUIDANCE = "Shared mode can miss app switches. Stay nearby."
 
 fun Zone.sharedReady() = usageAccess() && AndroidSettings.canDrawOverlays(this)
 

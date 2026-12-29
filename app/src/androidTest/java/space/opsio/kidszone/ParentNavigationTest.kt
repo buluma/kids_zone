@@ -3,6 +3,7 @@ package space.opsio.kidszone
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -22,6 +23,8 @@ class ParentNavigationTest {
             zone.change { it.copy(pin = Secrets.hash("135790")) }
             zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             screen.await("Welcome back")
+            assertFalse(device.hasObject(By.text("Use PIN")))
+            screen.find("Use recovery code")
             screen.enter("Parent PIN", "135790")
             screen.press("Unlock")
             screen.press("Add child")

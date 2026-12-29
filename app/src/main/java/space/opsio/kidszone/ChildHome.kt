@@ -35,17 +35,16 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
     if (child == null || left <= 0 || ((prefs.managed || session.shared) && !canOpen)) {
         Panel(if (!session.timed) "Kids Zone is locked" else if (left <= 0) "Time is up" else "Session paused") {
             Text(if (session.timed && left <= 0) "🌙  ✨" else "🔒", fontSize = 54.sp)
-            if (session.shared && left > 0) Text("Waiting for shared protection. If this continues, ask a parent to check Usage access and Appear on top.")
+            if (session.shared && left > 0) Text("Ask a parent to check Usage access and Appear on top.")
             else Text("Ask a parent to unlock Kids Zone.")
-            Text("Parents can tap Parent exit below.")
             if (left <= 0 && zone.owner.dedicated) state!!.nextAutomatic(ZonedDateTime.now())?.let { Text("Opens again ${it.span.describe(host)}.") }
         }
         return@with
     }
     if (!canOpen) {
         Panel("Screen not pinned") {
-            Text("Keep the phone with a parent. Confirm the Android prompt to open apps. The timer is still running.")
-            Text("If no prompt appears, check Pin app in Android settings. Use Parent exit to end this session.")
+            Text("Ask a parent to confirm pinning. The timer is running.")
+            Text("No prompt? Check Pin app in Android settings.")
             Action("Request screen pinning") { requestPinning() }
         }
         return@with

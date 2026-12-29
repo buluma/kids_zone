@@ -33,8 +33,8 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
     val approved = apps.filter { draft.allows(it.pkg, it.stamp) }
     fun replace(index: Int, window: Window) =
         set(rules.copy(windows = rules.windows.mapIndexed { i, old -> if (i == index) window else old }))
-    Text(if (zone.owner.dedicated) "Apps close when one of these times starts, even if they are open."
-        else "On a shared device these times close apps inside Kids Zone only. An app that is already open stays open.")
+    Text(if (zone.owner.dedicated) "Managed mode closes restricted apps."
+        else "On shared phones, restricted apps may stay open.")
     Timetable(rules)
     val packages = approved.map { it.pkg }.toSet()
     val conflict = remember(rules, packages) { rules.firstConflict(packages, java.time.ZonedDateTime.now()) }
@@ -72,7 +72,7 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
     }
     LimitEditor(host, draft, approved, set)
     SpecialDates(host, rules, set)
-    Text("Paused apps stay approved but closed until you turn this off.")
+    Text("Pausing keeps app approvals.")
     if (approved.isEmpty()) Text("Approve apps first.")
     approved.forEach { app ->
         val on = app.pkg in rules.blocked
@@ -107,9 +107,9 @@ private fun LimitEditor(host: MainActivity, draft: Profile, approved: List<Insta
     fun change(limits: Amounts) = set(rules.withLimits(day, limits))
     fun Map<String, Long>.with(key: String, time: Long?) = if (time == null) this - key else this + (key to time)
     Text("Daily limits", style = MaterialTheme.typography.titleLarge)
-    Text("Minutes allowed each day. Leave a box empty for no limit, or enter 0 to keep it closed. The shortest limit applies.")
+    Text("Daily minutes. Blank means unlimited, 0 blocks access. The shortest limit applies.")
     if (rules.budgets.isNotEmpty() && !zone.usageAccess())
-        Text("Usage access is off, so apps with a daily limit stay closed. Turn it on under Device checks.")
+        Text("Apps with daily limits need Usage access. Enable it in Device checks.")
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         DayOfWeek.entries.forEach {
             FilterChip(it == day, { day = it }, { Text(it.getDisplayName(TextStyle.SHORT, Locale.getDefault())) })
@@ -144,7 +144,7 @@ fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.getDefault())
 @Composable
 private fun SpecialDates(host: MainActivity, rules: Rules, set: (Rules) -> Unit) {
     Text("Special dates", style = MaterialTheme.typography.titleLarge)
-    Text("Change the usual week for a holiday or a single day. If dates overlap, the one that starts later is used.")
+    Text("Override the weekly schedule. Later start dates take priority.")
     fun replace(index: Int, date: SpecialDate) =
         set(rules.copy(dates = rules.dates.mapIndexed { i, old -> if (i == index) date else old }))
     rules.dates.forEachIndexed { index, date ->
@@ -234,7 +234,7 @@ private fun RulePreview(host: MainActivity, draft: Profile, approved: List<Insta
     var time by remember { mutableStateOf(LocalTime.now().withSecond(0).withNano(0)) }
     OutlinedButton({ expanded = !expanded }) { Text(if (expanded) "Hide preview" else "Preview as child") }
     if (!expanded) return
-    Text("Assumes a fresh daily allowance, usage access and no extra time. No session will start.")
+    Text("Preview assumes usage access, full limits and no extra time.")
     FlowRow {
         DateButton(host, "Date", date) { date = it }
         TimeButton(host, "Time", time) { time = it }
