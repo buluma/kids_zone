@@ -128,7 +128,11 @@ describe('the page', () => {
     const page = await (await get('/?range=1', await login())).text();
     for (const text of ['last 24 hours', '14 days', 'Now', 'Sunday 27 December: 20 min has no recorded time of day'])
       expect(page).toContain(text);
+    expect(page).toContain('Events, last 24 hours');
     expect(page).not.toContain('last 1 days');
+    // Choosing a range leaves a chosen day, or the events would not change.
+    const day = await (await get('/?range=7&day=2026-12-28', await login())).text();
+    expect(day).toContain('href="/?child=1&amp;range=1"');
     expect(await (await get('/', await login())).text()).toContain('range=1" >24 hours<');
   });
 

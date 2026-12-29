@@ -167,8 +167,19 @@ export interface EventQuery {
   limit?: number;
 }
 
+/** Where a list of events starts, as a day or a moment. */
+interface Since {
+  day?: string;
+  wall?: number;
+}
+
 /** This child's events and those of the whole device, newest first. */
-export function childEvents(store: Store, child: number, { day, type, before, limit = 100 }: EventQuery) {
+export function childEvents(
+  store: Store,
+  child: number,
+  { day, type, before, limit = 100 }: EventQuery,
+  since: Since = {},
+) {
   const [wall, row] = before ? before.split(':').map(Number) : [null, null];
   const rows = store.db
     .query(
@@ -176,10 +187,20 @@ export function childEvents(store: Store, child: number, { day, type, before, li
        WHERE EXISTS (SELECT 1 FROM profiles WHERE child_id = $child AND profiles.device_id = events.device_id
            AND (events.profile_id IS NULL OR events.profile_id = profiles.id OR instr(events.data, profiles.id)))
          AND ($day IS NULL OR day = $day) AND ($type IS NULL OR type = $type)
+         AND ($sinceDay IS NULL OR day >= $sinceDay) AND ($sinceWall IS NULL OR wall >= $sinceWall)
          AND ($wall IS NULL OR (wall, rowid) < ($wall, $row))
        ORDER BY wall DESC, rowid DESC LIMIT $limit`,
     )
-    .all({ child, day: day ?? null, type: type ?? null, wall: wall ?? null, row: row ?? null, limit: limit + 1 }) as {
+    .all({
+      sinceDay: since.day ?? null,
+      sinceWall: since.wall ?? null,
+      child,
+      day: day ?? null,
+      type: type ?? null,
+      wall: wall ?? null,
+      row: row ?? null,
+      limit: limit + 1,
+    }) as {
     row: number;
     device_id: number;
     id: string;
@@ -287,7 +308,9 @@ export function report(store: Store, query: EventQuery & { child?: number; range
     for (const app of days.flatMap(day => day.apps)) {
       apps.set(app.pkg, { ...app, ms: app.ms + (apps.get(app.pkg)?.ms ?? 0) });
     }
-    const timeline = childEvents(store, child.id, query);
+    // A chosen day can lie outside the range, so it replaces it.
+    const since = query.day ? {} : range === 1 ? { wall: store.time() - DAY } : { day: days[0]!.date };
+    const timeline = childEvents(store, child.id, query, since);
     const hours = range === 1 ? lastHours(store, child.id, recent.slice(-2)) : null;
     chosen = {
       ...child,
