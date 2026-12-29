@@ -152,7 +152,8 @@ fun Launcher(host: MainActivity) = with(host) {
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = {
+                    // Children press it for fun. Parent exit leads to it without a PIN.
+                    if (route == "child") Spacer(Modifier) else TextButton(onClick = {
                         try {
                             zone.owner.emergency(host)
                             zone.note(settings?.session?.id, EmergencyOpened)
