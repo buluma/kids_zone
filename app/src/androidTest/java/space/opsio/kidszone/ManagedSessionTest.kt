@@ -83,27 +83,37 @@ class ManagedSessionTest {
             assertTrue(zone.owner.locked)
             assertTrue("${left()}", left() in 55 * 60_000L..60 * 60_000L)
 
-            screen.find("Parent exit").click()
-            screen.enter("Parent PIN", "135790")
-            screen.press("Unlock")
-            withTimeoutOrNull(90_000) { while (zone.owner.locked) delay(200) }
-            assertFalse(zone.owner.locked)
+            // The Home key opens Kids Zone again as the Home app, which Android closes at the exit.
+            device.pressHome()
+            delay(2_000)
+            screen.await("Hello, Ada!")
+            exit(screen)
             assertNull(zone.startAutomatic())
-            // Android closes Kids Zone when it unlocks the device, so a parent opens it again.
-            zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            screen.await("Welcome back")
-            screen.enter("Parent PIN", "135790")
-            screen.press("Unlock")
-            screen.await("Parent controls", 90_000)
             screen.press(screen.find(By.textStartsWith("Continue for Ada until")).text)
             screen.await("Hello, Ada!")
             assertTrue("${left()}", left() in 50 * 60_000L..60 * 60_000L)
+            exit(screen)
+            // Another app cannot use the same way in.
+            device.pressHome()
+            zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("handover", "guess"))
+            screen.await("Welcome back")
         } finally {
             zone.change { Settings() }
             zone.setStartAlarm()
             zone.owner.release()
             zone.remove(child.id)
         }
+    }
+
+    /** One PIN is enough to end the session and reach parent controls, which stay open. */
+    private suspend fun exit(screen: ScreenDriver) {
+        screen.find("Parent exit").click()
+        screen.enter("Parent PIN", "135790")
+        screen.press("Unlock")
+        withTimeoutOrNull(90_000) { while (zone.owner.locked) delay(200) }
+        assertFalse(zone.owner.locked)
+        delay(3_000)
+        screen.await("Parent controls", 5_000)
     }
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
