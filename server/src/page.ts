@@ -30,13 +30,15 @@ function clock(time: number, zone: string | null): string {
   }
 }
 
-function link(query: EventQuery & { child?: number }): string {
+function link(query: EventQuery & { child?: number; range?: number }): string {
   const entries = Object.entries(query).filter(([, value]) => value !== undefined && value !== '');
   return `/?${new URLSearchParams(entries.map(([key, value]) => [key, String(value)]))}`;
 }
 
 const used = (day: Day) => {
   if (day.used > 0) return duration(day.used);
+  if (day.untracked > 0) return 'No measured use';
+  if (day.state === 'partial') return 'Incomplete data';
   if (day.state === 'missing') return 'Not received yet';
   if (day.state === 'before') return 'No record';
   return day.state === 'today' ? 'No use yet' : 'No use';
@@ -106,14 +108,16 @@ export function reportPage(data: Report, query: EventQuery): string {
             }
           </p>`
         }
-        <nav class="children">${children.map(child => card(child, child.id === chosen?.id))}</nav>
+        <nav class="children">${children.map(child => card(child, child.id === chosen?.id, chosen?.days.length))}</nav>
         ${chosen && details(chosen, query)}
         <h2>Devices</h2>
         ${table(
           ['Device', 'Last received', 'State'],
           devices.map(device => [
             device.name,
-            device.seen === null ? 'Never' : moment(device.seen),
+            device.seen === null
+              ? 'Never'
+              : html`${freshness(data.now - device.seen)}<br /><small>${moment(device.seen)}</small>`,
             device.revoked ? 'Revoked' : device.problems.join(' • ') || 'Fine',
           ]),
         )}
@@ -121,8 +125,8 @@ export function reportPage(data: Report, query: EventQuery): string {
   );
 }
 
-function card({ id, name, today }: Report['children'][number], current: boolean): Markup {
-  return html`<a class="card" href="${link({ child: id })}" ${current && html`aria-current="true"`}>
+function card({ id, name, today }: Report['children'][number], current: boolean, range?: number): Markup {
+  return html`<a class="card" href="${link({ child: id, range })}" ${current && html`aria-current="true"`}>
     <span>${name}</span>
     <strong>${used(today)}</strong>
     ${today.apps.slice(0, 3).map(app => html`<small>${app.label} • ${duration(app.ms)}</small>`)}
@@ -131,9 +135,36 @@ function card({ id, name, today }: Report['children'][number], current: boolean)
   </a>`;
 }
 
+function freshness(age: number) {
+  if (age < MINUTE) return 'Synced just now';
+  if (age < HOUR) return `Synced ${Math.floor(age / MINUTE)} min ago`;
+  if (age < 24 * HOUR) return `Synced ${Math.floor(age / HOUR)} h ago`;
+  return `Synced ${Math.floor(age / (24 * HOUR))} d ago`;
+}
+
+function week(days: Day[]) {
+  const total = days.reduce((sum, day) => sum + day.used, 0);
+  const incomplete = days.some(d => d.held || d.untracked > 0 || !['complete', 'today'].includes(d.state));
+  if (!total && incomplete) return 'Incomplete data';
+  return (total ? duration(total) : 'No use') + (incomplete ? ' • partial' : '');
+}
+
 function details(child: Chosen, query: EventQuery): Markup {
   const most = child.apps[0]?.ms ?? 1;
-  return html`<h2>${child.name}, last 30 days</h2>
+  return html`<h2>${child.name}, last ${child.days.length} days</h2>
+    <nav class="ranges" aria-label="Usage range">
+      ${[7, 14, 30].map(range => html`<a href="${link({ child: child.id, range, day: query.day, type: query.type })}" ${range === child.days.length && html`aria-current="true"`}>${range} days</a>`)}
+    </nav>
+    <div class="summary">
+      <div>
+        Today<strong>${used(child.today)}</strong>${child.allowance !== null && html`<small>Daily allowance • ${child.allowance === 0 ? '0 min' : duration(child.allowance)}</small>`}
+      </div>
+      <div>
+        Yesterday<strong>${used(child.recent.at(-2)!)}</strong>${notes(child.recent.at(-2)!).map(note => html`<small>${note}</small>`)}
+      </div>
+      <div>Last 7 days<strong>${week(child.recent.slice(-7))}</strong></div>
+      <div>Previous 7 days<strong>${week(child.recent.slice(-14, -7))}</strong></div>
+    </div>
     ${chart(child, query.day)}
     <details>
       <summary>Show as a table</summary>
@@ -142,7 +173,9 @@ function details(child: Chosen, query: EventQuery): Markup {
         child.days
           .filter(day => day.state !== 'before')
           .map(day => [
-            html`<a href="${link({ child: child.id, day: day.date })}#events">${shortDate(day.date)}</a>`,
+            html`<a href="${link({ child: child.id, range: child.days.length, day: day.date })}#events"
+              >${shortDate(day.date)}</a
+            >`,
             used(day),
             [...notes(day), ...day.extra.map(extra => `Extra time: ${extra}`)].join(' • '),
           ])
@@ -152,7 +185,7 @@ function details(child: Chosen, query: EventQuery): Markup {
     <h2>Most used apps</h2>
     ${
       child.apps.length === 0
-        ? html`<p>No approved app was used in the last 30 days.</p>`
+        ? html`<p>No approved app use recorded in the last ${child.days.length} days.</p>`
         : html`<table class="apps">
             ${child.apps.slice(0, 10).map(
               app =>
@@ -211,7 +244,7 @@ function chart(child: Chosen, selected: string | undefined): Markup {
         width="100%"
         height="200"
         role="group"
-        aria-label="Screen time of ${child.name} for each of the last 30 days"
+        aria-label="Screen time of ${child.name} for each of the last ${days.length} days"
       >
         <defs>
           <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -230,7 +263,7 @@ function chart(child: Chosen, selected: string | undefined): Markup {
           const height = y(day.used);
           const gap = day.untracked >= MINUTE ? y(day.untracked) : 0;
           return html`<a
-            href="${link({ child: child.id, day: day.date })}#events"
+            href="${link({ child: child.id, range: child.days.length, day: day.date })}#events"
             aria-label="${text}"
             ${day.date === selected && html`aria-current="date"`}
           >
@@ -263,7 +296,8 @@ function chart(child: Chosen, selected: string | undefined): Markup {
           </a>`;
         })}
         ${days.map((day, index) => {
-          if ((days.length - 1 - index) % 7 !== 0) return null;
+          if ((days.length - 1 - index) % (days.length === 7 ? 3 : 7) !== 0 && !(days.length === 14 && index === 0))
+            return null;
           const last = index === days.length - 1;
           // The outer labels would be cut off if they were centered.
           const anchor = last ? 'end' : index < 2 ? 'start' : 'middle';
@@ -292,6 +326,7 @@ const TYPES: Record<string, string> = {
 
 function timeline(child: Chosen, { day, type }: EventQuery): Markup {
   return html`<form class="filter" method="get" action="/#events">
+      <input type="hidden" name="range" value="${child.days.length}" />
       <input type="hidden" name="child" value="${child.id}" />
       ${day && html`<input type="hidden" name="day" value="${day}" />`}
       <label for="type">Show</label>
@@ -302,7 +337,7 @@ function timeline(child: Chosen, { day, type }: EventQuery): Markup {
         )}
       </select>
       <button>Apply</button>
-      ${day && html`<a href="${link({ child: child.id, type })}#events">All days</a>`}
+      ${day && html`<a href="${link({ child: child.id, range: child.days.length, type })}#events">All days</a>`}
     </form>
     ${
       child.events.length === 0
@@ -315,7 +350,7 @@ function timeline(child: Chosen, { day, type }: EventQuery): Markup {
             )}
           </ol>`
     }
-    ${child.next && html`<p><a href="${link({ child: child.id, day, type, before: child.next })}#events">Older</a></p>`}`;
+    ${child.next && html`<p><a href="${link({ child: child.id, range: child.days.length, day, type, before: child.next })}#events">Older</a></p>`}`;
 }
 
 function table(head: string[], rows: (string | Markup)[][]): Markup {
@@ -357,6 +392,13 @@ button.plain { border: 0; background: none; text-decoration: underline; }
 .login { max-width: 360px; padding-top: 15vh; }
 .login form { display: grid; gap: 12px; margin-top: 20px; }
 .problem { background: var(--warn); padding: 10px 14px; border-radius: 12px; margin: 8px 0; }
+.ranges { display:flex; gap:8px; flex-wrap:wrap; }
+.ranges a { padding:10px 16px; border-radius:22px; text-decoration:none; }
+.ranges a[aria-current] { background:var(--ink); color:var(--surface); }
+.summary { display:grid; grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin:16px 0; }
+.summary div { background:var(--gap); border-radius:16px; padding:14px; }
+.summary strong, .summary small { display:block; }
+.summary strong { font-size:20px; }
 .children { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .card { display: grid; align-content: start; background: var(--surface); padding: 16px; border-radius: 18px; border: 2px solid transparent; text-decoration: none; overflow-wrap: anywhere; }
 .card[aria-current] { border-color: var(--used); }

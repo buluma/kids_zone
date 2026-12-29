@@ -20,7 +20,8 @@ data class Profile(
     val photos: List<String> = emptyList(),
     val rotate: Boolean = false,
     val crop: Float = 0.5f,
-    val rules: Rules = Rules()
+    val rules: Rules = Rules(),
+    val largeIcons: Boolean = false
 ) {
     fun allows(pkg: String, installed: Long?) = installed != null && apps[pkg] == installed
     fun portable() = copy(pin = "", apps = apps.mapValues { -1L })
@@ -30,7 +31,7 @@ data class Profile(
 }
 
 @Serializable
-data class Session(val id: String, val boot: Int, val deadline: Long) {
+data class Session(val id: String, val boot: Int, val deadline: Long, val duration: Long = 0) {
     /** False when this only keeps the device locked until the next automatic start. */
     val timed get() = deadline > 0
 

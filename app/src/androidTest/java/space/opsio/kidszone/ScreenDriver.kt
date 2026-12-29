@@ -5,7 +5,6 @@ import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
-import kotlin.math.abs
 
 /** Drives long pages in short overlapping swipes, because UiScrollable gives up early on a slow emulator. */
 class ScreenDriver(private val device: UiDevice) {
@@ -45,8 +44,7 @@ class ScreenDriver(private val device: UiDevice) {
 
     fun toggle(label: String) {
         closeKeyboard()
-        val row = settled(By.text(label)).visibleCenter
-        device.findObjects(By.checkable(true)).minBy { abs(it.visibleCenter.y - row.y) }.click()
+        settled(By.checkable(true).hasDescendant(By.text(label))).click()
         device.waitForIdle()
     }
 

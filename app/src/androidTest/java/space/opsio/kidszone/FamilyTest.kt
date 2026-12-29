@@ -212,6 +212,7 @@ class FamilyTest {
         device.findObject(By.clazz("android.widget.EditText")).text = "135790"
         screen.press("Unlock")
         screen.await("Parent controls")
+        screen.press("Settings")
         screen.press("Family server")
         screen.enter("Server address", "sync.example.com")
         screen.enter("Pairing code", "ABCDE-FGHJK")

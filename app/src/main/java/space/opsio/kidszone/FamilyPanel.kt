@@ -51,12 +51,13 @@ fun FamilyPanel(host: MainActivity, done: () -> Unit) = with(host) {
                     val allowed = authenticate(pin, state!!.pin, PARENT)
                     pin = ""
                     if (!allowed) return@work
-                    message = when (zone.pair(server, code)) {
+                    val result = zone.pair(server, code)
+                    notifyParent(when (result) {
                         Paired.YES -> "Paired. Sending has started."
                         Paired.WRONG_CODE -> "This code is wrong or no longer valid. Make a new one on the server."
                         Paired.NOT_A_SERVER -> "There is no family server at this address."
                         Paired.UNREACHABLE -> "The server could not be reached securely. Check the address and the Wi-Fi."
-                    }
+                    }, if (result == Paired.YES) Notice.SUCCESS else Notice.ERROR)
                     code = ""
                     zone.sync()
                 }

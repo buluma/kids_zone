@@ -108,6 +108,7 @@ class HistoryTest {
             see("Parent controls")
             withTimeout(30_000) { while (stored(child.id).none { it.type == "app.used" }) delay(200) }
 
+            press("Activity")
             press("History")
             see("Session started • 15 min")
             see("Tried to open Calendar • Paused by a parent")

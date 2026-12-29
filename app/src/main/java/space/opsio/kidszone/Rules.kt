@@ -107,7 +107,9 @@ data class Decision(val reason: Reason, val left: Long?, val window: String? = n
         Reason.WINDOW -> window + until?.let { " until " + time(it) }.orEmpty()
         Reason.SESSION -> "Time is up"
         Reason.USAGE_UNKNOWN -> "Ask a parent to check usage access"
-        Reason.APP_BUDGET, Reason.CATEGORY_BUDGET, Reason.DEVICE_BUDGET -> "No time left today"
+        Reason.APP_BUDGET -> "App limit reached"
+        Reason.CATEGORY_BUDGET -> "Category limit reached"
+        Reason.DEVICE_BUDGET -> "Screen time used up today"
     }
 
     /** Says what just closed an app called [app]. */
@@ -193,6 +195,22 @@ data class Rules(
 
     fun withoutWindow(id: String) = copy(windows = windows.filter { it.id != id },
         dates = dates.map { it.copy(skipped = it.skipped - id) })
+
+    /** Only the start of another window can narrow the intersection. Include overnight carry-in. */
+    fun firstConflict(approved: Set<String>, now: ZonedDateTime): ZonedDateTime? {
+        if (approved.isEmpty() || windows.size < 2) return null
+        val end = now.toLocalDate().plusDays(7)
+        val runs = windows.flatMap { window ->
+            occurrences(window, now, true).filter { it.day < end && it.until > now }.map { it to window }
+        }
+        val starts = runs.map { (span, _) -> maxOf(span.from, now) }.distinct().sorted()
+        return starts.firstOrNull { at ->
+            val active = runs.filter { it.first.covers(at) }.map { it.second }
+            active.size > 1 && approved.none { pkg -> active.all { pkg in it.apps } }
+        }
+    }
+
+    fun activeWindows(now: ZonedDateTime) = windows.filter { activeUntil(it, now, true) != null }
 
     private fun occurrences(window: Window, now: ZonedDateTime, trusted: Boolean) = spans(window.days, window.start, window.end, now)
         .filter { !(trusted && specialDate(it.day)?.skipped?.contains(window.id) == true) }

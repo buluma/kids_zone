@@ -44,6 +44,7 @@ class SpecialDateTest {
             screen.press("Add special date")
             screen.toggle("Keep School (00:00)")
             screen.press("None")
+            screen.press("Review and save")
             screen.enter("Confirm parent PIN", "135790")
             screen.press("Save profile")
             screen.await("Parent controls")

@@ -8,6 +8,11 @@ import android.view.WindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -52,7 +57,7 @@ fun Action(label: String, enabled: Boolean = true, run: () -> Unit) {
 fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("KIDS  /  ZONE", color = pine, fontSize = 13.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Text("KIDS  /  ZONE", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
         Text(title, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
         content()
     }
@@ -60,15 +65,17 @@ fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun Toggle(label: String, value: Boolean, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value, role = Role.Switch, onValueChange = set), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(value, set)
+        Switch(value, null)
     }
 }
 
 @Composable
 fun Launcher(host: MainActivity) = with(host) {
-    MaterialTheme(colorScheme = lightColorScheme(primary = pine, background = mist, onBackground = ink,
+    val dark = isSystemInDarkTheme()
+    MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xff8cdeca), onPrimary = ink,
+        background = Color(0xff101716), surface = Color(0xff18211f)) else lightColorScheme(primary = pine, background = mist, onBackground = ink,
         secondaryContainer = gold, surface = Color.White)) {
         FileActions(host)
         val settings = state
@@ -87,28 +94,56 @@ fun Launcher(host: MainActivity) = with(host) {
             if (full) controller?.hide(WindowInsets.Type.systemBars())
             else controller?.show(WindowInsets.Type.systemBars())
         }
+        val settingsReturn = remember(generation) { mutableStateOf(false) }
         BackHandler(route != "locked" || settings?.session != null) {
-            if (route !in listOf("child", "setup", "code")) page = "locked"
+            when (route) {
+                "change", "backup" -> {
+                    settingsReturn.value = true
+                    page = "parent"
+                }
+                "recover" -> page = if (settings?.session == null) "locked" else "unlock"
+                "parent" -> if (file != null) file = null else page = "locked"
+                "child", "setup", "code" -> Unit
+                else -> page = "locked"
+            }
             message = ""
         }
-        Surface(Modifier.fillMaxSize(), color = mist) {
+        LaunchedEffect(route) {
+            if (route != "parent") settingsReturn.value = false
+        }
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding().imePadding()) {
                 if (busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("Working securely…", Modifier.padding(horizontal = 16.dp))
+                    Text(when (route) {
+                        "setup", "recover", "change" -> "Preparing recovery code…"
+                        "code" -> "Saving PIN…"
+                        "unlock", "locked" -> "Checking PIN…"
+                        else -> "Applying changes…"
+                    }, Modifier.padding(horizontal = 16.dp))
                 }
-                if (message.isNotEmpty()) Text(message, Modifier.fillMaxWidth().background(gold).padding(12.dp))
+                if (message.isNotEmpty()) {
+                    val colors = MaterialTheme.colorScheme
+                    val (background, foreground) = when (notice) {
+                        Notice.SUCCESS -> colors.primary to colors.onPrimary
+                        Notice.WARNING -> gold to ink
+                        Notice.ERROR -> colors.errorContainer to colors.onErrorContainer
+                    }
+                    Text(message, Modifier.fillMaxWidth().background(background).padding(12.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }, color = foreground)
+                }
                 Box(Modifier.weight(1f)) {
                     key(route, generation) {
                         when (route) {
                             "loading" -> CircularProgressIndicator()
                             "setup", "recover", "change" -> Credentials(host, route)
                             "code" -> Panel("Your recovery code") {
+                                if (settings?.pin.isNullOrEmpty()) Text("2 of 6 • Protect your recovery code")
                                 Text("Write this down and keep it away from the phone. It will only be shown once. Your new PIN and this code take effect when you confirm, and replace any earlier code.")
                                 Text(issued!!.code, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                                Action("I stored the code", !busy) { work { confirm(issued) } }
+                                Action("Confirm and save PIN", !busy) { work { confirm(issued) } }
                             }
-                            "parent" -> file?.let { PendingFile(host, it) } ?: Parent(host)
+                            "parent" -> file?.let { PendingFile(host, it) } ?: Parent(host, settingsReturn.value)
                             "child" -> ChildHome(host, child, settings!!.session!!)
                             "backup" -> BackupPanel(host)
                             else -> Unlock(host, settings!!)
@@ -121,9 +156,9 @@ fun Launcher(host: MainActivity) = with(host) {
                             zone.owner.emergency(host)
                             zone.note(settings?.session?.id, EmergencyOpened)
                         } catch (_: android.content.ActivityNotFoundException) {
-                            message = "Emergency dialer unavailable on this device."
-                        } catch (_: SecurityException) { message = "Emergency dialer blocked by device policy." }
-                    }) { Text("Emergency", color = Color(0xff983a2b)) }
+                            notifyParent("Emergency dialer unavailable on this device.", Notice.ERROR)
+                        } catch (_: SecurityException) { notifyParent("Emergency dialer blocked by device policy.", Notice.ERROR) }
+                    }) { Text("Emergency", color = MaterialTheme.colorScheme.error) }
                     when (route) {
                         "child" -> TextButton({ page = "unlock"; message = "" }) { Text("Parent exit") }
                         "unlock", "recover", "change", "parent", "backup" ->
@@ -146,11 +181,13 @@ private fun Credentials(host: MainActivity, mode: String) = with(host) {
         "recover" -> "Recover access"
         else -> "Change parent PIN"
     }) {
-        if (mode == "setup") Text("Choose a private PIN to manage apps and end child sessions. Everything stays on this device unless you pair a family server later.")
+        if (mode == "setup") Text("1 of 6 • Choose a private PIN to manage apps and end child sessions. Everything stays on this device unless you pair a family server later.")
         else Field(if (recovery) "One-time recovery code" else "Current PIN", previous, true, !recovery) { previous = it }
         Field("Parent PIN • 6–12 digits", pin, true, true) { pin = it }
         Field("Repeat PIN", confirm, true, true) { confirm = it }
-        Action("Save PIN", !busy && pin.length in 6..12 && pin == confirm) {
+        if (pin.isNotEmpty() && pin.length !in 6..12) Text("Use 6 to 12 digits.", color = MaterialTheme.colorScheme.error)
+        if (confirm.isNotEmpty() && pin != confirm) Text("PINs don’t match.", color = MaterialTheme.colorScheme.error)
+        Action("Continue", !busy && pin.length in 6..12 && pin == confirm && (mode == "setup" || previous.isNotBlank())) {
             work {
                 val current = state!!
                 if (mode != "setup" && !authenticate(previous, if (recovery) current.recovery else current.pin,
@@ -169,7 +206,11 @@ private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
     val signal = remember { CancellationSignal() }
     DisposableEffect(Unit) { onDispose { signal.cancel() } }
     Panel(if (settings.session == null) "Welcome back" else "Parent access") {
-        Text("Enter your PIN to open parent controls.")
+        Text(when {
+            settings.session != null -> "Enter your PIN to end the session and open parent controls."
+            profiles.isEmpty() -> "Enter your PIN to add your first child."
+            else -> "Enter your PIN to open parent controls."
+        })
         Field("Parent PIN", pin, true, true) { pin = it }
         Action("Unlock", pin.isNotEmpty() && !busy) {
             work {
@@ -209,7 +250,7 @@ suspend fun MainActivity.confirm(issued: Issued) {
 }
 
 suspend fun MainActivity.begin(child: Profile, length: Long) {
-    val session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + length)
+    val session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + length, length)
     val managed = zone.owner.dedicated
     update { it.copy(session = session, managed = managed) }
     page = "locked"

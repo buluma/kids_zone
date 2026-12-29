@@ -25,13 +25,20 @@ class Unconfirmed : ViewModel() {
     var issued by mutableStateOf<Issued?>(null)
 }
 
+enum class Notice { SUCCESS, WARNING, ERROR }
+
 class MainActivity : ComponentActivity() {
     val zone get() = application as Zone
     var page by mutableStateOf("locked")
     var apps by mutableStateOf<List<Installed>>(emptyList())
     var profiles by mutableStateOf<List<Profile>>(emptyList())
     var state by mutableStateOf<Settings?>(null)
+    var notice by mutableStateOf(Notice.ERROR)
     var message by mutableStateOf("")
+    fun notifyParent(text: String, kind: Notice) {
+        message = text
+        notice = kind
+    }
     var busy by mutableStateOf(false)
     var file by mutableStateOf<android.net.Uri?>(null)
     var operation = ""
@@ -123,6 +130,7 @@ class MainActivity : ComponentActivity() {
         generation++
         page = "locked"
         message = ""
+        notice = Notice.ERROR
         if (!isChangingConfigurations && unconfirmed.issued != null) {
             unconfirmed.issued = null
             message = "PIN not saved because the recovery code was not confirmed. Try again."
@@ -133,6 +141,7 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true
         message = ""
+        notice = Notice.ERROR
         val initial = generation
         activeWork = lifecycleScope.launch {
             try {
@@ -141,7 +150,7 @@ class MainActivity : ComponentActivity() {
                 throw e
             } catch (e: Exception) {
                 zone.report(e)
-                message = failureMessage(e)
+                notifyParent(failureMessage(e), Notice.ERROR)
             } finally {
                 if (initial != generation) page = "locked"
                 busy = false
@@ -156,8 +165,8 @@ class MainActivity : ComponentActivity() {
     suspend fun authenticate(input: String, hash: String, credential: String): Boolean {
         val ok = withContext(Dispatchers.Default) { zone.verify(input, hash, credential) }
         state = zone.settings.first()
-        if (!ok) message = if (zone.allowed(state!!.attempts(credential)))
-            "Incorrect code. Try again." else "Too many attempts. Wait two minutes."
+        if (!ok) notifyParent(if (zone.allowed(state!!.attempts(credential)))
+            "Incorrect code. Try again." else "Too many attempts. Wait two minutes.", Notice.ERROR)
         return ok
     }
 

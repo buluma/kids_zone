@@ -47,7 +47,7 @@ fun ExtraTime(host: MainActivity, child: Profile, spent: Spent, pkg: String?, se
             zone.changeUsage { update(it.at(zone.reading())) }
             zone.note(child.id, what)
             if (session != null) zone.measure(child, session)
-            message = result
+            notifyParent(result, Notice.SUCCESS)
             done()
         }
         val ready = !busy && pin.isNotEmpty()

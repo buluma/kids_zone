@@ -32,7 +32,7 @@ fun HistoryPanel(host: MainActivity, child: Profile, done: () -> Unit) = with(ho
         }
         rows.forEach { (wall, what) ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(time.format(Date(wall)), Modifier.widthIn(min = 64.dp), color = pine)
+                Text(time.format(Date(wall)), Modifier.widthIn(min = 64.dp), color = MaterialTheme.colorScheme.primary)
                 Text(what.describe(zone.owner::label) { id -> profiles.find { it.id == id }?.name ?: "a removed child" })
             }
         }

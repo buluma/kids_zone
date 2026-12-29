@@ -10,7 +10,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -36,8 +35,16 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
         set(rules.copy(windows = rules.windows.mapIndexed { i, old -> if (i == index) window else old }))
     Text(if (zone.owner.dedicated) "Apps close when one of these times starts, even if they are open."
         else "On a shared device these times close apps inside Kids Zone only. An app that is already open stays open.")
+    Timetable(rules)
+    val packages = approved.map { it.pkg }.toSet()
+    val conflict = remember(rules, packages) { rules.firstConflict(packages, java.time.ZonedDateTime.now()) }
+    conflict?.let {
+        val time = it.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
+        Text("Overlapping times leave no apps available at $time.", color = MaterialTheme.colorScheme.error)
+    }
+    RulePreview(host, draft, approved)
     rules.windows.forEachIndexed { index, window ->
-        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Field("Name", window.name) { replace(index, window.copy(name = it.take(24))) }
                 DayChips(window.days) { replace(index, window.copy(days = it)) }
@@ -77,7 +84,13 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
 
 @Composable
 fun DayChips(days: Set<DayOfWeek>, set: (Set<DayOfWeek>) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val weekend = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+    FlowRow {
+        TextButton({ set(everyDay - weekend) }) { Text("Weekdays") }
+        TextButton({ set(weekend) }) { Text("Weekends") }
+        TextButton({ set(everyDay) }) { Text("Every day") }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         DayOfWeek.entries.forEach { day ->
             val on = day in days
             FilterChip(on, { set(if (on) days - day else days + day) }, { Text(day.short()) })
@@ -115,7 +128,11 @@ private fun LimitEditor(host: MainActivity, draft: Profile, approved: List<Insta
                 change(limits.copy(categories = limits.categories.with(category, it)))
             }
         }
-        approved.forEach { app ->
+        var showApps by remember { mutableStateOf(false) }
+        if (approved.isNotEmpty()) TextButton({ showApps = !showApps }) {
+            Text(if (showApps) "Hide app limits" else "Individual app limits (${limits.apps.size})")
+        }
+        if (showApps) approved.forEach { app ->
             MinutesField(app.label, limits.apps[app.pkg]) { change(limits.copy(apps = limits.apps.with(app.pkg, it))) }
         }
     }
@@ -131,7 +148,7 @@ private fun SpecialDates(host: MainActivity, rules: Rules, set: (Rules) -> Unit)
     fun replace(index: Int, date: SpecialDate) =
         set(rules.copy(dates = rules.dates.mapIndexed { i, old -> if (i == index) date else old }))
     rules.dates.forEachIndexed { index, date ->
-        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Field("Date name", date.name) { replace(index, date.copy(name = it.take(24))) }
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -181,4 +198,63 @@ fun TimeButton(host: MainActivity, label: String, time: LocalTime, set: (LocalTi
     TextButton({
         TimePickerDialog(host, { _, hour, minute -> set(LocalTime.of(hour, minute)) }, time.hour, time.minute, is24Hour).show()
     }) { Text("$label $text") }
+}
+
+@Composable
+fun Timetable(rules: Rules) {
+    if (rules.windows.isEmpty()) {
+        Text("No weekly restrictions")
+        return
+    }
+    Text("Usual week", style = MaterialTheme.typography.titleMedium)
+    val colors = MaterialTheme.colorScheme
+    val palette = listOf(colors.primaryContainer, colors.tertiaryContainer, colors.secondaryContainer)
+    DayOfWeek.entries.forEach { day ->
+        val periods = rules.windows.filter { day in it.days }.sortedBy { it.start }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(day.short(), Modifier.widthIn(min = 48.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (periods.isEmpty()) Text("No starts")
+                periods.forEach { window ->
+                    val next = if (window.end <= window.start) " +1 day" else ""
+                    Surface(color = palette[rules.windows.indexOf(window) % palette.size], shape = MaterialTheme.shapes.small) {
+                        Text("${window.name}  ${window.start}–${window.end}$next", Modifier.padding(5.dp),
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RulePreview(host: MainActivity, draft: Profile, approved: List<Installed>) {
+    var expanded by remember { mutableStateOf(false) }
+    var date by remember { mutableStateOf(LocalDate.now()) }
+    var time by remember { mutableStateOf(LocalTime.now().withSecond(0).withNano(0)) }
+    OutlinedButton({ expanded = !expanded }) { Text(if (expanded) "Hide preview" else "Preview as child") }
+    if (!expanded) return
+    Text("Assumes a fresh daily allowance, usage access and no extra time. No session will start.")
+    FlowRow {
+        DateButton(host, "Date", date) { date = it }
+        TimeButton(host, "Time", time) { time = it }
+    }
+    val now = date.atTime(time).atZone(java.time.ZoneId.systemDefault())
+    val rules = draft.rules
+    rules.specialDate(date)?.let { Text("Special date • ${it.name}") }
+    val active = rules.activeWindows(now)
+    if (active.isNotEmpty()) Text("In effect • " + active.joinToString { it.name })
+    val decisions = approved.associateWith { rules.decide(draft, Target.App(it.pkg, it.stamp), now, null, Amounts()) }
+    val count = decisions.values.count { it.allowed }
+    Text("$count of ${approved.size} apps available")
+    if (approved.isNotEmpty() && count == 0) {
+        val overlap = active.size > 1 && approved.none { app -> active.all { app.pkg in it.apps } }
+        Text(if (overlap) "Overlapping times leave no apps available." else "All approved apps are closed at this time.",
+            color = MaterialTheme.colorScheme.error)
+    }
+    decisions.forEach { (app, decision) ->
+        val status = if (decision.allowed) decision.left?.let { "Open • ${duration(it)} left" } ?: "Open"
+            else decision.explain { it.toLocalTime().toString() }
+        Text("${app.label} • $status")
+    }
 }

@@ -12,7 +12,7 @@ For device tests use a disposable Android 15 AOSP emulator with Clock and Calend
 
 `server/` holds an optional server that collects what the app records. It has a page with reports for parents. See [its README](server/README.md) to run it.
 
-Open Family server in parent controls, then enter the server's address, a code from `bun run admin pair` and the parent PIN. The address must use HTTPS with a certificate Android trusts. An unpaired device sends nothing.
+Open Settings → Family server in parent controls, then enter the server's address, a code from `bun run admin pair` and the parent PIN. The address must use HTTPS with a certificate Android trusts. An unpaired device sends nothing.
 
 A paired device sends every 15 minutes and after a session, on Wi-Fi that is not metered. Send now works on any network. It sends profiles without PINs and wallpapers, the names of installed apps, daily app time, extra time, the device's model and settings, and the history. Events wait up to 90 days of use while the server cannot be reached. Nothing the server answers can change a rule, a session or the lock, and those work the same without it.
 
@@ -20,14 +20,14 @@ Unpairing or a revoked device stops sending. What the server has stays there. `c
 
 ## Handover
 
-1. Create a parent PIN. Record the one-time recovery code off the device, then confirm. The PIN and code are saved only at confirmation, so leaving that screen keeps the earlier credentials. A PIN reset rotates that code. Three failures trigger a two-minute wait, counted separately for the parent PIN, the recovery code and each child PIN. The wait ignores clock changes and restarts after a reboot. Enabling strong biometrics allows every matching enrolled user to end sessions.
-2. Unlock parent controls and add a child. Choose installed apps explicitly. Consider accounts and content inside each approved app. Profiles share the Android user's data. An optional child PIN controls switching into that profile. Switching retains the original deadline.
+1. Choose a parent PIN and tap Continue. Record the one-time recovery code off the device, then tap Confirm and save PIN. The PIN and code are saved only at confirmation, so leaving that screen keeps the earlier credentials. A PIN reset rotates that code. Three failures trigger a two-minute wait, counted separately for the parent PIN, the recovery code and each child PIN. The wait ignores clock changes and restarts after a reboot. Enabling strong biometrics allows every matching enrolled user to end sessions.
+2. Unlock parent controls and add a child. Choose installed apps explicitly. Tap Review and save, then confirm with the parent PIN. Use Appearance to preview the child’s Home and select larger icons. Consider accounts and content inside each approved app. Profiles share the Android user's data. An optional child PIN controls switching into that profile. Switching retains the original deadline.
 3. Allow notifications for the one-minute alert outside the launcher. Check the device mode, choose a child, then set a number of minutes or an end time, up to 12 hours, and confirm with the parent PIN. An end time becomes a fixed countdown when the session starts, so later clock changes do not move it. Parent exit ends the session. Emergency opens the system emergency dialer on supported devices without placing a call. In managed mode it also allows the phone app until the child returns to Kids Zone, because the phone app shows the call screen.
 4. On shared devices, Android Home selection is optional. Restore the original launcher in Android Home settings. Supervised mode controls only this launcher. Home, Recents, notifications, Assistant, external links and split screen can leave it. The timer cannot forcibly close other apps in this mode. Exact alarms deliver the one-minute and expiry notices if Android stops Kids Zone during a session.
 
 ## Rules
 
-Edit a profile and open Rules to add bedtime, school or other weekly times, choose the apps allowed during each one, or pause an app. A time that ends at or before its start runs into the next day and belongs to the day it starts. When times overlap, an app must be allowed by all of them. Closed apps stay on the child's Home with the reason.
+Open Schedules and choose Edit rules, or edit a profile and open Rules to add bedtime, school or other weekly times, choose the apps allowed during each one, or pause an app. A time that ends at or before its start runs into the next day and belongs to the day it starts. When times overlap, an app must be allowed by all of them. Closed apps stay on the child's Home with the reason. Preview as child checks a date and time with a fresh allowance and usage access, without starting a session. The session handover shows current availability using today's measured time instead.
 
 A notice appears one minute before a time closes apps and again when it starts. In managed mode Android then blocks the closed apps, and Kids Zone comes to the front if one of them is on screen. Without usage access Kids Zone cannot tell which app is on screen, so it always comes to the front. In supervised mode the rules apply inside Kids Zone only, so an app that is already open stays open.
 
@@ -49,13 +49,13 @@ After a restart the session continues until its usual end. Nothing starts while 
 
 ## App time
 
-Turn on usage access for Kids Zone under Device checks. Android requires a parent to do this in Settings, including on managed devices. During a session Kids Zone then measures how long each approved app is on screen, and the time spent outside Kids Zone overall. Emergency calls do not count. Parent controls show today's totals for each child. Time without usage access is shown as not measured. In split screen only the app opened last counts.
+Turn on usage access for Kids Zone under Settings → Device checks. Android requires a parent to do this in Settings, including on managed devices. During a session Kids Zone then measures how long each approved app is on screen, and the time spent outside Kids Zone overall. Emergency calls do not count. Parent controls show today's totals for each child. Time without usage access is shown as not measured. In split screen only the app opened last counts.
 
 The device keeps measurements for 31 days of use. They are not exported and leave it only for a paired family server. A day ends at local midnight. If someone changes the clock by hand, the day is held until automatic time is on or a parent confirms the date. Kids Zone cannot detect a change made before a restart.
 
 ## History
 
-Each child's card in parent controls has a History. It shows sessions, each use of an app, apps a child tried to open while they were closed, apps closed by the rules, extra time, wrong PINs, emergency dialer use, permission and clock changes, restarts and errors. It never holds a PIN, a code, screen content or call details. App use needs usage access and is recorded during sessions only.
+Open Activity in parent controls and select History under a child’s name. It shows sessions, each use of an app, apps a child tried to open while they were closed, apps closed by the rules, extra time, wrong PINs, emergency dialer use, permission and clock changes, restarts and errors. It never holds a PIN, a code, screen content or call details. App use needs usage access and is recorded during sessions only.
 
 The history shows 31 days of use and is not exported. It leaves the device only for a paired family server. Deleting a profile deletes its history. A failure to write the history never delays a rule, the lock or a parent exit.
 
@@ -67,4 +67,4 @@ Starting a managed session sets persistent Home and lock task. It also locks the
 
 ## Local export
 
-Use Export or restore profiles, choose a file, then authenticate and enter a separate passphrase of at least 12 characters. Exports use PBKDF2-HMAC-SHA256 with a random salt and AES-GCM. Keep the file and passphrase safe. Restore adds profiles with fresh identifiers. Reapprove each application and set child PINs again. Parent authentication, active sessions, automatic starts, device policy and grants stay local. An export cannot reset a forgotten PIN.
+Use Settings → Export or restore profiles, choose a file, then authenticate and enter a separate passphrase of at least 12 characters. Exports use PBKDF2-HMAC-SHA256 with a random salt and AES-GCM. Keep the file and passphrase safe. Restore adds profiles with fresh identifiers. Reapprove each application and set child PINs again. Parent authentication, active sessions, automatic starts, device policy and grants stay local. An export cannot reset a forgotten PIN.

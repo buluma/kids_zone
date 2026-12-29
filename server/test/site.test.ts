@@ -112,6 +112,18 @@ describe('access', () => {
 });
 
 describe('the page', () => {
+  test('compares days and keeps the chosen trend range', async () => {
+    const session = await login();
+    const page = await (await get('/?range=7', session)).text();
+    for (const label of ['last 7 days', 'Yesterday', 'Last 7 days', 'Previous 7 days', 'Synced just now', 'range=7'])
+      expect(page).toContain(label);
+    expect(page).not.toContain('last 30 days');
+    const empty = await (await get('/?child=2&range=14', session)).text();
+    expect(empty).toContain('No approved app use recorded in the last 14 days.');
+    expect(empty).not.toContain('last 30 days');
+    expect((await get('/?range=999', session)).status).toBe(400);
+  });
+
   test('shows today, the trend, apps, the timeline and devices', async () => {
     const page = await (await get('/', await login())).text();
     for (const text of ['Ada', 'Zuri', '6 min', 'Clock', 'Session started • 30 min', 'Tablet', '<svg', '<table'])

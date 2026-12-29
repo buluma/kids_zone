@@ -70,7 +70,7 @@ fun PendingFile(host: MainActivity, uri: Uri) = with(host) {
                 }
                 profiles = zone.profiles()
                 file = null
-                message = "$kind complete"
+                notifyParent("$kind complete", Notice.SUCCESS)
             }
         }
         TextButton({ file = null }) { Text("Cancel") }
