@@ -286,6 +286,40 @@ class UsageTest {
         assertEquals("2027-02-05", log.children["ada"]!!.keys.max())
     }
 
+    private fun recorded(vararg days: Pair<String, Used>, today: String = "2026-12-28") =
+        UsageLog(day = Day(today, "Africa/Nairobi"), children = mapOf("ada" to mapOf(*days)))
+
+    @Test fun trendHasEveryDayUpToToday() {
+        val monday = Used(mapOf("paint" to hour), hour)
+        val trend = recorded("2026-12-21" to monday, "2026-12-22" to monday, "2026-12-28" to monday).trend("ada", 7)
+        assertEquals((22..28).map { "2026-12-$it" }, trend.days.map { it.first.toString() })
+        assertEquals(listOf(hour, 0, 0, 0, 0, 0, hour), trend.days.map { it.second.device })
+        assertEquals(mapOf("paint" to 2 * hour), trend.total.apps)
+    }
+
+    @Test fun averageLeavesOutTodayAndDaysBeforeTheFirstRecord() {
+        val log = recorded("2026-12-25" to Used(device = 3 * hour), "2026-12-28" to Used(device = 5 * hour))
+        assertEquals(hour, log.trend("ada", 7).average)
+        assertEquals(hour, log.trend("ada", 30).average)
+    }
+
+    @Test fun averageCountsQuietDaysAfterAnOlderRecord() {
+        val log = recorded("2026-12-01" to Used(device = hour), "2026-12-27" to Used(device = 6 * hour))
+        assertEquals(hour, log.trend("ada", 7).average)
+    }
+
+    @Test fun thereIsNoAverageOnTheFirstDay() {
+        assertNull(recorded("2026-12-28" to Used(device = hour)).trend("ada", 7).average)
+        assertNull(recorded().trend("ada", 7).average)
+    }
+
+    @Test fun trendKeepsGapsAndEndsOnAHeldDay() {
+        val log = recorded("2026-12-27" to Used(untracked = hour)).copy(held = true)
+        val trend = log.trend("ada", 7)
+        assertEquals("2026-12-28", trend.days.last().first.toString())
+        assertEquals(hour, trend.total.untracked)
+    }
+
     @Test fun unmeasuredTimeKeepsTheHeldDay() {
         val held = UsageLog().at(evening).at(evening.copy(wall = evening.wall + 5 * hour))
         val spent = held.unmeasured("ada")
