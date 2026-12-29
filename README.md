@@ -27,7 +27,7 @@
 | 🎉 **Special dates** | Relax the usual week for holidays and days off |
 | 🎁 **Extra time** | Add time for today with the parent PIN |
 | 🤖 **Automatic start** | Sessions that start and end on schedule, on managed devices |
-| 📊 **App time and history** | See what was used, what was blocked and when |
+| 📊 **App time and history** | See what was used, what was blocked and when, with trends over 7 or 30 days |
 | 🔐 **Encrypted export** | Back up profiles behind a passphrase and restore them elsewhere |
 
 ## 🔄 How it works

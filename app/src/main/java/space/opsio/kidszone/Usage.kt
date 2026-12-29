@@ -47,6 +47,18 @@ data class Used(val apps: Map<String, Long> = emptyMap(), val device: Long = 0, 
         device + other.device, untracked + other.untracked)
 }
 
+/**
+ * A child's use on each day up to today, oldest first. [first] is the first day with any record. Quiet days after it
+ * count as no use, and earlier ones say nothing.
+ */
+data class Trend(val days: List<Pair<LocalDate, Used>>, val first: LocalDate?) {
+    val total get() = days.fold(Used()) { sum, (_, used) -> sum + used }
+
+    /** Leaves out today, which is not over. Null until a recorded day has ended. */
+    val average get() = days.dropLast(1).filter { (date, _) -> first != null && date >= first }
+        .takeIf { it.isNotEmpty() }?.let { ended -> ended.sumOf { it.second.device } / ended.size }
+}
+
 @Serializable
 data class Day(val date: String, val zone: String) {
     val end get() = LocalDate.parse(date).plusDays(1).atStartOfDay(ZoneId.of(zone)).toInstant().toEpochMilli()
@@ -83,6 +95,14 @@ data class UsageLog(
 ) {
     fun used(child: String) = children[child]?.get(day?.date) ?: Used()
     fun extra(child: String) = extras[child]?.get(day?.date) ?: Amounts()
+
+    /** The last [length] days, ending with the current one. Call [at] first. */
+    fun trend(child: String, length: Int): Trend {
+        val last = LocalDate.parse(day!!.date)
+        val recorded = children[child].orEmpty()
+        return Trend((length - 1L downTo 0L).map { last.minusDays(it) }.map { it to (recorded[it.toString()] ?: Used()) },
+            recorded.keys.minOrNull()?.let(LocalDate::parse))
+    }
 
     /** Gives a child extra time for the current day. Call [at] first. */
     fun give(child: String, extra: Amounts): UsageLog {

@@ -40,6 +40,7 @@ fun Parent(host: MainActivity, returnToSettings: Boolean) = with(host) {
     var start by remember { mutableStateOf<Profile?>(null) }
     var extra by remember { mutableStateOf<Profile?>(null) }
     var history by remember { mutableStateOf<Profile?>(null) }
+    var trends by remember { mutableStateOf<Profile?>(null) }
     var family by remember { mutableStateOf(false) }
     var starts by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
@@ -58,10 +59,11 @@ fun Parent(host: MainActivity, returnToSettings: Boolean) = with(host) {
         if (it) notifyParent("Timer alerts enabled.", Notice.SUCCESS)
         else notifyParent("Notifications are off. Warnings appear in Kids Zone only.", Notice.WARNING)
     }
-    BackHandler(extra != null || history != null || family || start != null || first != null || section != "Home") {
+    BackHandler(extra != null || history != null || trends != null || family || start != null || first != null || section != "Home") {
         when {
             extra != null -> extra = null
             history != null -> history = null
+            trends != null -> trends = null
             family -> family = false
             start != null -> start = null
             first != null -> first = null
@@ -78,6 +80,8 @@ fun Parent(host: MainActivity, returnToSettings: Boolean) = with(host) {
         ExtraTime(host, extra!!, today.spent(extra!!), null, null) { extra = null }
     } else if (history != null) {
         HistoryPanel(host, history!!) { history = null }
+    } else if (trends != null) {
+        TrendsPanel(host, trends!!, today) { trends = null }
     } else if (family) {
         FamilyPanel(host) { family = false }
     } else if (starts) {
@@ -175,7 +179,10 @@ fun Parent(host: MainActivity, returnToSettings: Boolean) = with(host) {
                 profiles.forEach { child ->
                     Text(child.name, style = MaterialTheme.typography.titleLarge)
                     UsageSummary(today.used(child.id), apps)
-                    TextButton({ history = child }) { Text("History") }
+                    Row {
+                        TextButton({ trends = child }) { Text("Trends") }
+                        TextButton({ history = child }) { Text("History") }
+                    }
                 }
             } else if (section == "Schedules") {
                 AutomaticStarts(host) { starts = true }
@@ -267,6 +274,11 @@ fun duration(time: Long) = when {
 private fun UsageSummary(used: Used, apps: List<Installed>) {
     if (used.device == 0L && used.untracked == 0L) Text("No measured activity today.")
     if (used.device > 0) Text("Today • ${duration(used.device)}")
+    AppTimes(used, apps)
+}
+
+@Composable
+fun AppTimes(used: Used, apps: List<Installed>) {
     used.apps.entries.sortedByDescending { it.value }.forEach { (pkg, time) ->
         Text("${apps.find { it.pkg == pkg }?.label ?: pkg} • ${duration(time)}", fontSize = 14.sp)
     }
