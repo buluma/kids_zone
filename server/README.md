@@ -65,7 +65,7 @@ Before deleting a child, delete the profile on the device or revoke the device. 
 
 ## Reports
 
-Set a parent password, then open the reports port in a browser. The page shows today for every child, and for one child the last 7, 14 or 30 days, the most used apps and what happened. Daily and weekly comparisons stay anchored to today. The daily allowance uses the current single-device profile and extra time when the date and report are reliable. Choose a bar or a date to see that day.
+Set a parent password, then open the reports port in a browser. The page shows today for every child, and for one child the last 24 hours or the last 7, 14 or 30 days, the most used apps and what happened. The 24 hours go by when each app was used, and the page names any time it cannot place in an hour. Daily and weekly comparisons stay anchored to today. The daily allowance uses the current single-device profile and extra time when the date and report are reliable. Choose a bar or a date to see that day.
 
 A day is never shown as low use when the server cannot know. The page says when a device has not reported since, when time was not measured and when the clock was changed. A child can use several devices, and their times are added up.
 

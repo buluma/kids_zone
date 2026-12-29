@@ -1,6 +1,6 @@
 import { duration } from './describe.ts';
 import { html, type Markup } from './html.ts';
-import type { Day, EventQuery, report } from './reports.ts';
+import { type Day, type EventQuery, localDate, type report } from './reports.ts';
 
 type Report = ReturnType<typeof report>;
 type Chosen = NonNullable<Report['chosen']>;
@@ -149,11 +149,13 @@ function week(days: Day[]) {
   return (total ? duration(total) : 'No use') + (incomplete ? ' • partial' : '');
 }
 
+const span = (days: number) => (days === 1 ? '24 hours' : `${days} days`);
+
 function details(child: Chosen, query: EventQuery): Markup {
   const most = child.apps[0]?.ms ?? 1;
-  return html`<h2>${child.name}, last ${child.days.length} days</h2>
+  return html`<h2>${child.name}, last ${span(child.days.length)}</h2>
     <nav class="ranges" aria-label="Usage range">
-      ${[7, 14, 30].map(range => html`<a href="${link({ child: child.id, range, day: query.day, type: query.type })}" ${range === child.days.length && html`aria-current="true"`}>${range} days</a>`)}
+      ${[1, 7, 14, 30].map(range => html`<a href="${link({ child: child.id, range, day: query.day, type: query.type })}" ${range === child.days.length && html`aria-current="true"`}>${span(range)}</a>`)}
     </nav>
     <div class="summary">
       <div>
@@ -165,27 +167,31 @@ function details(child: Chosen, query: EventQuery): Markup {
       <div>Last 7 days<strong>${week(child.recent.slice(-7))}</strong></div>
       <div>Previous 7 days<strong>${week(child.recent.slice(-14, -7))}</strong></div>
     </div>
-    ${chart(child, query.day)}
+    ${child.hours ? hourChart(child, child.hours) : dayChart(child, query.day)}
     <details>
       <summary>Show as a table</summary>
-      ${table(
-        ['Day', 'Used', 'Notes'],
-        child.days
-          .filter(day => day.state !== 'before')
-          .map(day => [
-            html`<a href="${link({ child: child.id, range: child.days.length, day: day.date })}#events"
-              >${shortDate(day.date)}</a
-            >`,
-            used(day),
-            [...notes(day), ...day.extra.map(extra => `Extra time: ${extra}`)].join(' • '),
-          ])
-          .reverse(),
-      )}
+      ${
+        child.hours
+          ? table(['From', 'Used'], child.hours.bars.map(bar => [moment(bar.from), usedHour(bar.used)]).reverse())
+          : table(
+              ['Day', 'Used', 'Notes'],
+              child.days
+                .filter(day => day.state !== 'before')
+                .map(day => [
+                  html`<a href="${link({ child: child.id, range: child.days.length, day: day.date })}#events"
+                    >${shortDate(day.date)}</a
+                  >`,
+                  used(day),
+                  [...notes(day), ...day.extra.map(extra => `Extra time: ${extra}`)].join(' • '),
+                ])
+                .reverse(),
+            )
+      }
     </details>
     <h2>Most used apps</h2>
     ${
       child.apps.length === 0
-        ? html`<p>No approved app use recorded in the last ${child.days.length} days.</p>`
+        ? html`<p>No approved app use recorded in the last ${span(child.days.length)}.</p>`
         : html`<table class="apps">
             ${child.apps.slice(0, 10).map(
               app =>
@@ -209,26 +215,82 @@ const STEPS = [5, 10, 15, 30, 60, 120, 180, 240, 360].map(minutes => minutes * M
 const TOP = 24;
 const HEIGHT = 140;
 
+interface Bar {
+  href: string;
+  text: string;
+  used: number;
+  untracked: number;
+  mark: string;
+  selected: boolean;
+  /** What stands under the bar, if anything. */
+  label: string | null;
+}
+
+const mark = (day: Day) => (day.state === 'partial' || day.state === 'missing' ? '?' : '') + (day.held ? '!' : '');
+
 /** One bar a day. Time that was not measured is stacked on top, so a gap never looks like less use. */
-function chart(child: Chosen, selected: string | undefined): Markup {
+function dayChart(child: Chosen, selected: string | undefined): Markup {
   const { days } = child;
-  const most = Math.max(...days.map(day => day.used + day.untracked), 20 * MINUTE);
+  const bars = days.map((day, index) => {
+    const left = days.length - 1 - index;
+    const labelled = left % (days.length === 7 ? 3 : 7) === 0 || (days.length === 14 && index === 0);
+    return {
+      href: `${link({ child: child.id, range: days.length, day: day.date })}#events`,
+      text: [longDate(day.date), used(day), ...notes(day)].join(' • '),
+      used: day.used,
+      untracked: day.untracked,
+      mark: mark(day),
+      selected: day.date === selected,
+      label: labelled ? (left === 0 ? 'Today' : shortDate(day.date)) : null,
+    };
+  });
+  return chart(bars, `Screen time of ${child.name} for each of the last ${days.length} days`, [
+    days.some(day => mark(day).includes('?')) && html`<span><b>?</b> Not everything received</span>`,
+    days.some(day => day.held) && html`<span><b>!</b> Clock changed, so the day may be longer or shorter</span>`,
+  ]);
+}
+
+const usedHour = (ms: number) => (ms > 0 ? duration(ms) : 'No recorded use');
+
+/** One bar an hour. Whatever cannot be placed in an hour is named below, so an empty hour is not taken for no use. */
+function hourChart(child: Chosen, { bars, untimed }: NonNullable<Chosen['hours']>): Markup {
+  const missing = [
+    ...untimed.map(
+      ({ date, ms }) => `${longDate(date)}: ${duration(ms)} has no recorded time of day and is not shown.`,
+    ),
+    ...child.recent.slice(-2).flatMap(day => notes(day).map(note => `${longDate(day.date)}: ${note}.`)),
+  ];
+  return html`${chart(
+    bars.map((bar, index) => ({
+      href: `${link({ child: child.id, range: 1, day: localDate(bar.from) })}#events`,
+      text: `${clock(bar.from, null)}–${clock(bar.from + HOUR, null)} • ${usedHour(bar.used)}`,
+      used: bar.used,
+      untracked: 0,
+      mark: '',
+      selected: false,
+      label: index === bars.length - 1 ? 'Now' : index % 6 === 0 ? clock(bar.from, null) : null,
+    })),
+    `Screen time of ${child.name} for each of the last 24 hours`,
+  )}
+  ${missing.map(text => html`<p class="problem">${text}</p>`)}`;
+}
+
+function chart(bars: Bar[], title: string, warnings: (Markup | false)[] = []): Markup {
+  const most = Math.max(...bars.map(bar => bar.used + bar.untracked), 20 * MINUTE);
   const step = STEPS.find(size => most / size <= 4) ?? Math.ceil(most / 4 / HOUR) * HOUR;
   const top = Math.ceil(most / step) * step;
   const y = (ms: number) => (ms / top) * HEIGHT;
   const ticks = Array.from({ length: top / step + 1 }, (_, i) => i * step);
-  const slot = 100 / days.length;
-  const mark = (day: Day) => (day.state === 'partial' || day.state === 'missing' ? '?' : '') + (day.held ? '!' : '');
+  const slot = 100 / bars.length;
   const legend = [
     html`<span
       ><svg width="12" height="12"><rect class="used" width="12" height="12" rx="3" /></svg> Used</span
     >`,
-    days.some(day => day.untracked >= MINUTE) &&
+    bars.some(bar => bar.untracked >= MINUTE) &&
       html`<span
         ><svg width="12" height="12"><rect fill="url(#hatch)" width="12" height="12" rx="3" /></svg> Not measured</span
       >`,
-    days.some(day => mark(day).includes('?')) && html`<span><b>?</b> Not everything received</span>`,
-    days.some(day => day.held) && html`<span><b>!</b> Clock changed, so the day may be longer or shorter</span>`,
+    ...warnings,
   ];
   return html`<figure>
     <div class="chart">
@@ -240,12 +302,7 @@ function chart(child: Chosen, selected: string | undefined): Markup {
             </text>`,
         )}
       </svg>
-      <svg
-        width="100%"
-        height="200"
-        role="group"
-        aria-label="Screen time of ${child.name} for each of the last ${days.length} days"
-      >
+      <svg width="100%" height="200" role="group" aria-label="${title}">
         <defs>
           <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <rect class="gap" width="6" height="6" />
@@ -256,17 +313,12 @@ function chart(child: Chosen, selected: string | undefined): Markup {
           const at = TOP + HEIGHT - y(tick);
           return html`<line class="grid" x1="0" x2="100%" y1="${at}" y2="${at}" />`;
         })}
-        ${days.map((day, index) => {
-          const text = [longDate(day.date), used(day), ...notes(day)].join(' • ');
+        ${bars.map((bar, index) => {
           const x = `${(index * slot).toFixed(3)}%`;
           const middle = `${((index + 0.5) * slot).toFixed(3)}%`;
-          const height = y(day.used);
-          const gap = day.untracked >= MINUTE ? y(day.untracked) : 0;
-          return html`<a
-            href="${link({ child: child.id, range: child.days.length, day: day.date })}#events"
-            aria-label="${text}"
-            ${day.date === selected && html`aria-current="date"`}
-          >
+          const height = y(bar.used);
+          const gap = bar.untracked >= MINUTE ? y(bar.untracked) : 0;
+          return html`<a href="${bar.href}" aria-label="${bar.text}" ${bar.selected && html`aria-current="date"`}>
             <rect class="hit" x="${x}" y="${TOP}" width="${slot.toFixed(3)}%" height="${HEIGHT + 20}" />
             <svg x="${x}" y="${TOP}" width="${slot.toFixed(3)}%" height="${HEIGHT}">
               ${
@@ -291,20 +343,17 @@ function chart(child: Chosen, selected: string | undefined): Markup {
                 />`
               }
             </svg>
-            <text class="mark" x="${middle}" y="${TOP + HEIGHT + 14}" text-anchor="middle">${mark(day)}</text>
-            <text class="tip" x="100%" y="14" text-anchor="end">${text}</text>
+            <text class="mark" x="${middle}" y="${TOP + HEIGHT + 14}" text-anchor="middle">${bar.mark}</text>
+            <text class="tip" x="100%" y="14" text-anchor="end">${bar.text}</text>
           </a>`;
         })}
-        ${days.map((day, index) => {
-          if ((days.length - 1 - index) % (days.length === 7 ? 3 : 7) !== 0 && !(days.length === 14 && index === 0))
-            return null;
-          const last = index === days.length - 1;
+        ${bars.map(({ label }, index) => {
+          if (label === null) return null;
+          const last = index === bars.length - 1;
           // The outer labels would be cut off if they were centered.
           const anchor = last ? 'end' : index < 2 ? 'start' : 'middle';
           const at = last ? '100%' : index < 2 ? '0' : `${((index + 0.5) * slot).toFixed(3)}%`;
-          return html`<text x="${at}" y="${TOP + HEIGHT + 32}" text-anchor="${anchor}">
-            ${last ? 'Today' : shortDate(day.date)}
-          </text>`;
+          return html`<text x="${at}" y="${TOP + HEIGHT + 32}" text-anchor="${anchor}"> ${label} </text>`;
         })}
       </svg>
     </div>
