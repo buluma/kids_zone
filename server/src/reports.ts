@@ -182,7 +182,52 @@ export function deviceReports(store: Store) {
   });
 }
 
-export function report(store: Store, query: EventQuery & { child?: number }) {
+// A current profile cannot tell us historical limits or a shared allowance across devices.
+function allowance(store: Store, child: number, day: Day) {
+  if (day.held || day.state !== 'today') return null;
+  const rows = store.db
+    .query(
+      `
+    SELECT p.data, d.extra FROM profiles p
+    JOIN devices v ON v.id=p.device_id AND v.revoked_at IS NULL
+    LEFT JOIN days d ON d.device_id=p.device_id AND d.profile_id=p.id AND d.date=$date
+    WHERE p.child_id=$child AND p.archived_at IS NULL
+  `,
+    )
+    .all({ child, date: day.date }) as { data: string; extra: string | null }[];
+  if (rows.length !== 1) return null;
+  const { data, extra } = rows[0]!;
+  const rules = JSON.parse(data).rules;
+  if (!rules?.budgets) return null;
+  const weekday = new Date(day.date + 'T00:00:00Z')
+    .toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })
+    .toUpperCase();
+  const dates: unknown[] = Array.isArray(rules.dates) ? rules.dates : [];
+  let first = '';
+  let key = weekday;
+  let free = false;
+  for (const item of dates) {
+    if (!item || typeof item !== 'object' || !('first' in item) || !('last' in item)) continue;
+    if (
+      typeof item.first !== 'string' ||
+      typeof item.last !== 'string' ||
+      item.first > day.date ||
+      item.last < day.date ||
+      item.first < first
+    )
+      continue;
+    first = item.first;
+    key = 'limitsLike' in item && typeof item.limitsLike === 'string' ? item.limitsLike : weekday;
+    free = 'unrestricted' in item && item.unrestricted === true;
+  }
+  if (free || (Array.isArray(rules.unrestricted) && rules.unrestricted.includes(key))) return null;
+  const limit = rules.budgets[key]?.device;
+  const bonus = extra ? (JSON.parse(extra)?.device ?? 0) : 0;
+  if (![limit, bonus].every(value => Number.isSafeInteger(value) && value >= 0)) return null;
+  return limit + bonus;
+}
+
+export function report(store: Store, query: EventQuery & { child?: number; range?: number }) {
   const today = localDate(store.time());
   const children = store.children().map(({ id, name }) => ({
     id,
@@ -192,13 +237,22 @@ export function report(store: Store, query: EventQuery & { child?: number }) {
   const child = query.child === undefined ? children[0] : children.find(row => row.id === query.child);
   let chosen = null;
   if (child) {
-    const days = childDays(store, child.id, shiftDate(today, 1 - TREND), today);
+    const range = query.range ?? TREND;
+    const recent = childDays(store, child.id, shiftDate(today, 1 - Math.max(14, range)), today);
+    const days = recent.slice(-range);
     const apps = new Map<string, App>();
     for (const app of days.flatMap(day => day.apps)) {
       apps.set(app.pkg, { ...app, ms: app.ms + (apps.get(app.pkg)?.ms ?? 0) });
     }
     const timeline = childEvents(store, child.id, query);
-    chosen = { ...child, days, apps: [...apps.values()].sort(byTime), ...timeline };
+    chosen = {
+      ...child,
+      days,
+      recent,
+      allowance: allowance(store, child.id, child.today),
+      apps: [...apps.values()].sort(byTime),
+      ...timeline,
+    };
   }
-  return { today, children, chosen, devices: deviceReports(store) };
+  return { now: store.time(), today, children, chosen, devices: deviceReports(store) };
 }

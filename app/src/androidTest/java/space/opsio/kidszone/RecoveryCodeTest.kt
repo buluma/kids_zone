@@ -27,7 +27,7 @@ class RecoveryCodeTest {
                 field.text = "135790"
             }
             if (device.hasObject(By.pkg("com.android.inputmethod.latin"))) device.pressBack()
-            device.wait(Until.findObject(By.text("Save PIN")), 10000).click()
+            device.wait(Until.findObject(By.text("Continue")), 10000).click()
             assertTrue(device.wait(Until.hasObject(By.text("Your recovery code")), 60000))
         }
         try {
@@ -42,7 +42,7 @@ class RecoveryCodeTest {
             assertTrue(device.wait(Until.gone(By.text("Your recovery code")), 10000))
             open()
             setUp()
-            device.wait(Until.findObject(By.text("I stored the code")), 10000).click()
+            device.wait(Until.findObject(By.text("Confirm and save PIN")), 10000).click()
             assertTrue(device.wait(Until.hasObject(By.text("Welcome back")), 15000))
             assertTrue(zone.settings.first().pin.isNotEmpty())
         } finally {

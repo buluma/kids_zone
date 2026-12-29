@@ -29,7 +29,7 @@ fun ExtraTime(host: MainActivity, child: Profile, spent: Spent, pkg: String?, se
     var minutes by remember { mutableIntStateOf(15) }
     var pin by remember { mutableStateOf("") }
     Panel("Extra time for ${child.name}") {
-        Text(if (pkg == null) "Add minutes to today's limits. They last until midnight and do not change bedtime or paused apps."
+        Text(if (pkg == null) "Extra time expires at midnight. Bedtime and pauses still apply."
             else "Ask a parent to add more time for today.")
         limits.forEach { limit ->
             val id = limit.reason to limit.key
@@ -47,7 +47,7 @@ fun ExtraTime(host: MainActivity, child: Profile, spent: Spent, pkg: String?, se
             zone.changeUsage { update(it.at(zone.reading())) }
             zone.note(child.id, what)
             if (session != null) zone.measure(child, session)
-            message = result
+            notifyParent(result, Notice.SUCCESS)
             done()
         }
         val ready = !busy && pin.isNotEmpty()

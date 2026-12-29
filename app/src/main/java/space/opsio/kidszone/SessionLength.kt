@@ -1,7 +1,11 @@
 package space.opsio.kidszone
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import java.time.Duration
 import java.time.LocalTime
@@ -31,8 +35,24 @@ fun countdown(seconds: Long): String =
     else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
 
 /** What a parent chose. [length] is worked out again at the start, so an end time stays exact while the PIN is checked. */
-data class SessionChoice(val minutes: String = "15", val until: LocalTime? = null) {
+data class SessionChoice(val minutes: String = "30", val until: LocalTime? = null) {
     fun length(now: ZonedDateTime) = if (until == null) sessionMinutes(minutes) else sessionUntil(until, now)
+}
+
+internal val sessionDurations = mapOf(
+    "30 min" to SessionChoice(),
+    "1 hr" to SessionChoice("60"),
+    "2 hr" to SessionChoice("120"),
+    "3 hr" to SessionChoice("180")
+)
+
+@Composable
+fun DurationPicker(selected: SessionChoice, select: (SessionChoice) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        sessionDurations.forEach { (label, choice) ->
+            FilterChip(selected == choice, { select(choice) }, { Text(label) })
+        }
+    }
 }
 
 @Composable
@@ -50,7 +70,7 @@ fun SessionLength(host: MainActivity, choice: SessionChoice, set: (SessionChoice
         set(choice.copy(until = if (it == "Until a time") choice.until ?: nextHour else null))
     }
     if (choice.until == null) {
-        Choices(listOf("1", "5", "15", "30", "60"), choice.minutes) { set(choice.copy(minutes = it)) }
+        DurationPicker(choice, set)
         Field("Minutes • 1 to $LONGEST_MINUTES", choice.minutes, digits = true) { set(choice.copy(minutes = it.take(4))) }
     } else {
         Text("The clock says ${show(now)}. Check that it is right.")

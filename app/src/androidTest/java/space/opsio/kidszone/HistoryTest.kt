@@ -88,6 +88,7 @@ class HistoryTest {
             see("Parent controls")
             press("Start")
             see("Time for Ada")
+            if (!zone.owner.dedicated) ScreenDriver(device).toggle("Pin Kids Zone")
             pin("135790")
             press("Start session")
             see("Hello, Ada!")
@@ -108,8 +109,9 @@ class HistoryTest {
             see("Parent controls")
             withTimeout(30_000) { while (stored(child.id).none { it.type == "app.used" }) delay(200) }
 
+            press("Activity")
             press("History")
-            see("Session started • 15 min")
+            see("Session started • 30 min")
             see("Tried to open Calendar • Paused by a parent")
             see("Wrong parent PIN")
             see("Session ended • By a parent")

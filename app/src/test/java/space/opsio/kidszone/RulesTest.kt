@@ -299,8 +299,24 @@ class RulesTest {
         assertEquals("Ask a parent to review this app", text(decide(Target.App("game", 30))))
         assertEquals("Time is up", text(decide(sessionLeft = 0)))
         val spent = Rules(budgets = budgets(Amounts(device = 0)))
-        assertEquals("No time left today", text(decide(rules = spent)))
+        assertEquals("Screen time used up today", text(decide(rules = spent)))
+        assertEquals("App limit reached", text(Decision(Reason.APP_BUDGET, 0)))
+        assertEquals("Category limit reached", text(Decision(Reason.CATEGORY_BUDGET, 0)))
         assertEquals("Ask a parent to check usage access", text(decide(rules = spent, used = null)))
+    }
+
+    @Test fun previewFindsOvernightConflictsAndHonoursTheStartingDatesException() {
+        val monday = at(28, 20)
+        val overnight = bedtime.copy(days = setOf(MONDAY), apps = setOf("paint"))
+        val morning = school.copy(days = setOf(TUESDAY), start = LocalTime.of(6, 0))
+        val rules = Rules(windows = listOf(overnight, morning))
+        val clash = rules.firstConflict(ada.apps.keys, monday)
+        assertEquals(at(29, 6), clash)
+        assertNull(rules.firstConflict(ada.apps.keys, at(29, 7)))
+        val date = monday.toLocalDate()
+        val holiday = SpecialDate("Holiday", date, date, setOf(overnight.id))
+        assertNull(rules.copy(dates = listOf(holiday)).firstConflict(ada.apps.keys, monday))
+        assertNull(rules.copy(windows = listOf(overnight, morning.copy(apps = ada.apps.keys))).firstConflict(ada.apps.keys, monday))
     }
 
     // Daily limits

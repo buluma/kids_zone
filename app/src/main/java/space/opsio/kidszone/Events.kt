@@ -210,9 +210,11 @@ fun openHistory(context: Context, name: String = "history") = Room.databaseBuild
 
 private suspend fun Zone.write(events: List<Event>) = withContext(Dispatchers.IO) {
     history.add(events)
-    history.prune(family.first().paired)
+    val paired = family.first().paired
+    history.prune(paired)
     val dropped = history.pruneUnsent()
     if (dropped > 0) note(null, EventsDropped(dropped))
+    if (paired && events.isNotEmpty() && history.waiting() > 0) requestSync()
 }
 
 /**

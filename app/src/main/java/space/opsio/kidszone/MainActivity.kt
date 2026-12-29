@@ -25,13 +25,20 @@ class Unconfirmed : ViewModel() {
     var issued by mutableStateOf<Issued?>(null)
 }
 
+enum class Notice { SUCCESS, WARNING, ERROR }
+
 class MainActivity : ComponentActivity() {
     val zone get() = application as Zone
     var page by mutableStateOf("locked")
     var apps by mutableStateOf<List<Installed>>(emptyList())
     var profiles by mutableStateOf<List<Profile>>(emptyList())
     var state by mutableStateOf<Settings?>(null)
+    var notice by mutableStateOf(Notice.ERROR)
     var message by mutableStateOf("")
+    fun notifyParent(text: String, kind: Notice) {
+        message = text
+        notice = kind
+    }
     var busy by mutableStateOf(false)
     var file by mutableStateOf<android.net.Uri?>(null)
     var operation = ""
@@ -71,6 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         zone.atHome = true
+        zone.owner.returnedHome()
         zone.noteAccess()
         refresh()
     }
@@ -104,7 +112,7 @@ class MainActivity : ComponentActivity() {
             if (active != null) zone.measure(active, current!!)
             if (settings.managed && zone.owner.dedicated) zone.owner.enter(this@MainActivity, active)
             // A managed device needs the timer after time is up too, because it keeps the device locked.
-            if (current != null && (zone.left(current) > 0 || settings.managed && zone.owner.dedicated)) startTimer()
+            if (current != null && (zone.left(current) > 0 || current.shared || settings.managed && zone.owner.dedicated)) startTimer()
             profiles = children
             state = settings
             apps = withContext(Dispatchers.IO) { zone.owner.installed() }
@@ -123,6 +131,7 @@ class MainActivity : ComponentActivity() {
         generation++
         page = "locked"
         message = ""
+        notice = Notice.ERROR
         if (!isChangingConfigurations && unconfirmed.issued != null) {
             unconfirmed.issued = null
             message = "PIN not saved because the recovery code was not confirmed. Try again."
@@ -133,6 +142,7 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true
         message = ""
+        notice = Notice.ERROR
         val initial = generation
         activeWork = lifecycleScope.launch {
             try {
@@ -141,7 +151,7 @@ class MainActivity : ComponentActivity() {
                 throw e
             } catch (e: Exception) {
                 zone.report(e)
-                message = failureMessage(e)
+                notifyParent(failureMessage(e), Notice.ERROR)
             } finally {
                 if (initial != generation) page = "locked"
                 busy = false
@@ -156,8 +166,8 @@ class MainActivity : ComponentActivity() {
     suspend fun authenticate(input: String, hash: String, credential: String): Boolean {
         val ok = withContext(Dispatchers.Default) { zone.verify(input, hash, credential) }
         state = zone.settings.first()
-        if (!ok) message = if (zone.allowed(state!!.attempts(credential)))
-            "Incorrect code. Try again." else "Too many attempts. Wait two minutes."
+        if (!ok) notifyParent(if (zone.allowed(state!!.attempts(credential)))
+            "Incorrect code. Try again." else "Too many attempts. Wait two minutes.", Notice.ERROR)
         return ok
     }
 
@@ -165,13 +175,28 @@ class MainActivity : ComponentActivity() {
         startForegroundService(Intent(this, SessionTimer::class.java))
     }
 
+    fun requestPinning() {
+        if (!zone.atHome || zone.owner.dedicated || zone.owner.pinned || zone.owner.locked) return
+        if (state?.session?.requirePinning != true) return
+        message = ""
+        try {
+            startLockTask()
+        } catch (e: SecurityException) {
+            notifyParent("Android refused screen pinning. Check Pin app in Android settings.", Notice.ERROR)
+        }
+    }
+
     suspend fun endSession() {
+        val unpin = state?.session?.requirePinning == true && !zone.owner.dedicated && zone.owner.pinned
         state?.session?.let(zone::noteEnd)
         update { it.copy(session = null, managed = false).endAutomatic(ZonedDateTime.now()) }
         stopService(Intent(this, SessionTimer::class.java))
         SessionTimer.cancelAlarms(this)
         val locked = zone.owner.locked
-        devicePolicy { zone.owner.release() }
+        devicePolicy {
+            if (unpin) stopLockTask()
+            zone.owner.release()
+        }
         page = "parent"
         // Android closes Kids Zone when it leaves the lock allowlist or stops being the Home app.
         if (locked) {

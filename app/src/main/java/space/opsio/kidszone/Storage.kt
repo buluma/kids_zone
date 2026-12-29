@@ -1,6 +1,8 @@
 package space.opsio.kidszone
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings.Global
@@ -12,6 +14,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.*
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -72,6 +75,7 @@ class Zone : Application() {
 
     /** Kept apart from settings for the same reason as usage. */
     val family by lazy { familyStore.data.map { readFamily(it[familyKey]) } }
+    val syncRequests = Channel<Unit>(Channel.CONFLATED)
     val syncing = kotlinx.coroutines.sync.Mutex()
     /** Replaced in tests, which have no server. */
     @Volatile var send: (url: String, token: String?, body: String) -> Answer = ::post
@@ -93,12 +97,15 @@ class Zone : Application() {
 
     /** Whether Kids Zone itself is on screen. Known without usage access. */
     @Volatile var atHome = false
+    var guarding by androidx.compose.runtime.mutableStateOf<Session?>(null)
+    var windowChanged: ((String) -> Unit)? = null
 
     /** Known only to this app, so nothing else can open parent controls without the PIN. Works once. */
     var handover: String? = null
 
     override fun onCreate() {
         super.onCreate()
+        startLiveSync()
         noteStart()
     }
 
@@ -110,6 +117,7 @@ class Zone : Application() {
             after = update(before)
             store[usageKey] = Json.encodeToString(after)
         }
+        if (before.children != after.children || before.extras != after.extras) requestSync()
         val now = after.clock ?: return
         if (after.held && !before.held) note(null, ClockHeld(before.clock?.let(now::movedSince) ?: 0), at = now)
         if (before.held && !after.held) note(null, ClockSettled(now.automatic), at = now)
@@ -124,12 +132,16 @@ class Zone : Application() {
     }
 
     suspend fun profiles() = db.all().map { Json.decodeFromString<Profile>(it.data) }
-    suspend fun save(profiles: List<Profile>) = db.save(profiles.map { Child(it.id, Json.encodeToString(it)) })
+    suspend fun save(profiles: List<Profile>) {
+        db.save(profiles.map { Child(it.id, Json.encodeToString(it)) })
+        requestSync()
+    }
     suspend fun remove(id: String) {
         db.remove(id)
         change { it.withAttempts(id, Attempts()).copy(starts = it.starts.filter { start -> start.child != id }) }
         changeUsage { it.forget(id) }
         history.forget(id)
+        requestSync()
     }
     fun boot() = Global.getInt(contentResolver, Global.BOOT_COUNT, -1)
     fun left(session: Session) = session.remaining(boot(), SystemClock.elapsedRealtime())

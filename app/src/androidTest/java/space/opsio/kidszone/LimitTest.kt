@@ -43,7 +43,7 @@ class LimitTest {
             assertTrue(device.wait(Until.hasObject(By.pkg(clock)), 10000))
             delay(13_000)
             home()
-            assertTrue(device.wait(Until.hasObject(By.text("No time left today")), 15000))
+            assertTrue(device.wait(Until.hasObject(By.text("App limit reached")), 15000))
             device.findObject(By.text("Clock")).click()
             assertTrue(device.wait(Until.hasObject(By.text("Extra time for Ada")), 5000))
             assertFalse(device.hasObject(By.pkg(clock)))

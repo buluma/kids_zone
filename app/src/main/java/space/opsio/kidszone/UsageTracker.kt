@@ -23,7 +23,7 @@ fun Zone.usageAccess() = getSystemService(AppOpsManager::class.java)
 
 /** Null when access is off or Android will not answer. */
 @Suppress("DEPRECATION")
-private fun Zone.screenEvents(from: Long, until: Long): List<ScreenEvent>? {
+internal fun Zone.screenEvents(from: Long, until: Long): List<ScreenEvent>? {
     if (!usageAccess()) return null
     val events = getSystemService(UsageStatsManager::class.java).queryEvents(from, until) ?: return null
     val event = UsageEvents.Event()

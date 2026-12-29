@@ -20,12 +20,12 @@ fun FamilyPanel(host: MainActivity, done: () -> Unit) = with(host) {
             Text("Last sent • " + (current.syncedAt?.let { DateUtils.getRelativeTimeSpanString(it).toString() } ?: "not yet"))
             Text("Waiting • " + if (waiting == 1) "1 event" else "$waiting events")
             when (current.trouble) {
-                Trouble.OFFLINE -> Text("The server could not be reached. This is normal away from home. Kids Zone keeps trying.")
+                Trouble.OFFLINE -> Text("Server unreachable. Retrying automatically.")
                 Trouble.SERVER -> Text("The server could not store the last batch. Check it if this stays.")
                 else -> Unit
             }
             Action("Send now", !busy) { work { zone.sync() } }
-            Text("Unpairing stops sending. What the server already has stays there until you delete it on the server.")
+            Text("Unpairing stops sync. Existing server data stays.")
             Field("Confirm parent PIN", pin, true, true) { pin = it }
             Action("Unpair", !busy && pin.isNotEmpty()) {
                 work {
@@ -35,9 +35,8 @@ fun FamilyPanel(host: MainActivity, done: () -> Unit) = with(host) {
             }
         } else {
             if (current.trouble == Trouble.REVOKED) Text("The server no longer accepts this device. Pair it again to continue.")
-            Text("Optional. Kids Zone can send what it records to a server you run yourself, when this device is on Wi-Fi.")
-            Text("It sends child names, approved apps, categories, rules and looks, the names of installed apps, daily app time, extra time, this device's model and settings, and the history, including the days already recorded.")
-            Text("It never sends PINs, recovery codes, wallpapers, call details or anything inside an app. The server cannot change rules or unlock this device.")
+            Text("Sync child profiles, rules, installed apps, device details and past activity with your server.")
+            Text("PINs, recovery codes and wallpapers stay private. The server can’t change rules or unlock this device.")
             Field("Server address", address) { address = it }
             Field("Pairing code", code) { code = it }
             Field("Confirm parent PIN", pin, true, true) { pin = it }
@@ -51,12 +50,13 @@ fun FamilyPanel(host: MainActivity, done: () -> Unit) = with(host) {
                     val allowed = authenticate(pin, state!!.pin, PARENT)
                     pin = ""
                     if (!allowed) return@work
-                    message = when (zone.pair(server, code)) {
+                    val result = zone.pair(server, code)
+                    notifyParent(when (result) {
                         Paired.YES -> "Paired. Sending has started."
                         Paired.WRONG_CODE -> "This code is wrong or no longer valid. Make a new one on the server."
                         Paired.NOT_A_SERVER -> "There is no family server at this address."
                         Paired.UNREACHABLE -> "The server could not be reached securely. Check the address and the Wi-Fi."
-                    }
+                    }, if (result == Paired.YES) Notice.SUCCESS else Notice.ERROR)
                     code = ""
                     zone.sync()
                 }

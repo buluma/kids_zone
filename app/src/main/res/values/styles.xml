@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Kids Zone</string>
+    <string name="return_home">Return to Kids Zone</string>
+    <string name="monitor_description">During shared sessions, Kids Zone checks which app opened to return children from unapproved apps. It does not read screen content.</string>
     <style name="ZoneTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>

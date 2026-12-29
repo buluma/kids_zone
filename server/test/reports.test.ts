@@ -220,3 +220,20 @@ test('a report has today for every child and 30 days for the chosen one', () => 
   expect(report(store, { child: child('Zuri') }).chosen!.name).toBe('Zuri');
   expect(report(store, { child: 999 }).chosen).toBeNull();
 });
+
+test('only shows a reliable current device allowance and includes granted time', () => {
+  const date = '2026-12-28';
+  send({ days: [day(date, { extra: { device: 15 * minute } })] });
+  const allowance = () => report(store, { child: child() }).chosen?.allowance;
+  expect(allowance()).toBe(75 * minute);
+  const profile = request.profiles[0]!;
+  send({
+    profiles: [{ ...profile, rules: { ...profile.rules, dates: [{ first: date, last: date, unrestricted: true }] } }],
+  });
+  expect(allowance()).toBeNull();
+  send({ device: { heldDay: date } });
+  expect(allowance()).toBeNull();
+  send();
+  now += 24 * hour;
+  expect(allowance()).toBeNull();
+});

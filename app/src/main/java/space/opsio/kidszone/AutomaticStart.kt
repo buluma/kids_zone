@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.time.DayOfWeek
 import java.time.Duration
@@ -91,7 +90,7 @@ suspend fun Zone.startAutomatic(): Profile? = withContext(NonCancellable) {
     val child = profiles().find { it.id == due.start.child } ?: return@withContext null
     if (owner.inCall || !atHome && owner.emergencyOpen(child)) return@withContext null
     val length = Duration.between(now, due.span.until).toMillis()
-    val session = Session(child.id, boot(), SystemClock.elapsedRealtime() + length)
+    val session = Session(child.id, boot(), SystemClock.elapsedRealtime() + length, length)
     var started = false
     change {
         // A parent or another caller may have been faster.
@@ -165,7 +164,7 @@ fun Span.describe(context: Context) = "${day.dayOfWeek.short()} ${context.clock(
 fun AutomaticStarts(host: MainActivity, edit: () -> Unit) = with(host) {
     Text("Automatic start", style = MaterialTheme.typography.titleLarge)
     if (!zone.owner.dedicated) {
-        Text("Sessions can start by themselves only on a managed device.")
+        Text("Requires a managed device.")
         return@with
     }
     val prefs = state!!
@@ -191,10 +190,11 @@ fun StartEditor(host: MainActivity, done: () -> Unit) = with(host) {
     var draft by remember { mutableStateOf(state!!.starts) }
     var pin by remember { mutableStateOf("") }
     fun replace(index: Int, start: AutoStart) { draft = draft.mapIndexed { i, old -> if (i == index) start else old } }
+    val leave = rememberEditorExit(draft != state!!.starts, busy, done)
     Panel("Automatic start") {
-        Text("A session starts at the first time and ends at the second. Afterwards the device stays locked until the next one or a parent exit. Rules and daily limits still apply.")
+        Text("Rules and limits still apply. Between sessions, only a parent can unlock the device.")
         draft.forEachIndexed { index, start ->
-            Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         profiles.forEach { child ->
@@ -228,6 +228,6 @@ fun StartEditor(host: MainActivity, done: () -> Unit) = with(host) {
                 done()
             }
         }
-        TextButton(done) { Text("Cancel") }
+        TextButton(leave) { Text("Cancel") }
     }
 }

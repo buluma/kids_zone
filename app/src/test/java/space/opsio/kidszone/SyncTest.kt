@@ -10,10 +10,36 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.TrustManagerFactory
 import kotlin.concurrent.thread
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import org.junit.Assert.*
 import org.junit.Test
 
 class SyncTest {
+    @Test fun liveSyncCombinesBurstsAndKeepsChangesDuringUpload() = runBlocking {
+        val requests = Channel<Unit>(Channel.CONFLATED)
+        val sent = Channel<Int>(Channel.UNLIMITED)
+        repeat(10) { requests.trySend(Unit) }
+        var count = 0
+        val worker = launch {
+            requests.processSyncRequests {
+                if (++count == 1) repeat(5) { requests.trySend(Unit) }
+                sent.send(count)
+            }
+        }
+        try {
+            withTimeout(5000) {
+                assertEquals(1, sent.receive())
+                assertEquals(2, sent.receive())
+            }
+            requests.close()
+            worker.join()
+            assertEquals(2, count)
+        } finally {
+            worker.cancel()
+        }
+    }
+
     @Test fun anAddressIsAlwaysHttps() {
         assertEquals("https://sync.example.com", serverAddress(" sync.example.com "))
         assertEquals("https://sync.example.com:8443", serverAddress("https://Sync.Example.com:8443/"))
