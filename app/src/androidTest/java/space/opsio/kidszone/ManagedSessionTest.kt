@@ -93,8 +93,9 @@ class ManagedSessionTest {
             screen.await("Hello, Ada!")
             assertTrue("${left()}", left() in 50 * 60_000L..60 * 60_000L)
             exit(screen)
-            // Another app cannot use the same way in.
+            // Another app cannot use the same way in. Parent controls lock once Android says they left the screen.
             device.pressHome()
+            delay(5_000)
             zone.startActivity(Intent(zone, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("handover", "guess"))
             screen.await("Welcome back")
         } finally {
