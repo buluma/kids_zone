@@ -12,6 +12,7 @@ class ScreenDriver(private val device: UiDevice) {
     fun find(selector: BySelector): UiObject2 {
         device.wait(Until.findObject(selector), 3000)?.let { return it }
         for (direction in listOf(-1, 1)) repeat(15) {
+            closeKeyboard()
             val middle = device.displayHeight / 2
             val reach = device.displayHeight / 6 * direction
             device.swipe(device.displayWidth / 2, middle - reach, device.displayWidth / 2, middle + reach, 40)
@@ -23,20 +24,43 @@ class ScreenDriver(private val device: UiDevice) {
 
     fun find(text: String) = find(By.text(text))
 
+    /** Waits until the page stops coasting after a swipe. A tap on a moving button lands beside it. */
+    private fun settled(selector: BySelector): UiObject2 {
+        var last = find(selector).visibleBounds
+        repeat(20) {
+            Thread.sleep(150)
+            val now = find(selector)
+            if (now.visibleBounds == last) return now
+            last = now.visibleBounds
+        }
+        throw AssertionError("$selector never stopped moving")
+    }
+
     /** Buttons can stay disabled for a moment after their fields are filled. */
     fun press(text: String) {
-        find(By.clickable(true).enabled(true).hasDescendant(By.text(text))).click()
+        closeKeyboard()
+        settled(By.clickable(true).enabled(true).hasDescendant(By.text(text))).click()
         device.waitForIdle()
     }
 
     fun toggle(label: String) {
-        val row = find(label).visibleCenter
+        closeKeyboard()
+        val row = settled(By.text(label)).visibleCenter
         device.findObjects(By.checkable(true)).minBy { abs(it.visibleCenter.y - row.y) }.click()
         device.waitForIdle()
     }
 
     fun enter(label: String, text: String) {
         find(By.clazz("android.widget.EditText").hasDescendant(By.text(label))).text = text
+        device.waitForIdle()
+    }
+
+    /** The keyboard can appear late. It covers buttons, moves the page and takes swipes meant for the page. */
+    private fun closeKeyboard() {
+        fun shown() = "mInputShown=true" in device.executeShellCommand("dumpsys input_method")
+        if (!shown()) return
+        device.pressBack()
+        repeat(20) { if (shown()) Thread.sleep(100) }
         device.waitForIdle()
     }
 

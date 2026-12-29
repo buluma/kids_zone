@@ -208,12 +208,12 @@ suspend fun MainActivity.confirm(issued: Issued) {
     page = "locked"
 }
 
-suspend fun MainActivity.begin(child: Profile, minutes: Int) {
-    val session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + minutes * 60_000L)
+suspend fun MainActivity.begin(child: Profile, length: Long) {
+    val session = Session(child.id, zone.boot(), SystemClock.elapsedRealtime() + length)
     val managed = zone.owner.dedicated
     update { it.copy(session = session, managed = managed) }
     page = "locked"
-    zone.note(child.id, SessionStarted(minutes, managed))
+    zone.note(child.id, SessionStarted(((length + 59_999) / 60_000).toInt(), managed))
     zone.beginUsage(session)
     zone.measure(child, session)
     if (managed) devicePolicy { zone.owner.enter(this, child) }

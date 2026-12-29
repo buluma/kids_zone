@@ -95,7 +95,7 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
                 Column(Modifier.fillMaxWidth().padding(20.dp)) {
                     Text(if (prefs.managed) "KIDS ZONE" else "SUPERVISED", letterSpacing = 2.sp, fontSize = 12.sp)
                     Text("Hello, ${child.name}!", fontFamily = family, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("%d:%02d left".format(seconds / 60, seconds % 60), fontSize = 20.sp, color = gold)
+                    Text("${countdown(seconds)} left", fontSize = 20.sp, color = gold)
                     if (seconds <= 60) Text("Wrap up soon • Last minute", color = gold)
                 }
             }

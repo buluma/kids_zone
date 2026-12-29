@@ -171,7 +171,7 @@ private fun MinutesField(label: String, time: Long?, set: (Long?) -> Unit) =
     }
 
 @Composable
-private fun TimeButton(host: MainActivity, label: String, time: LocalTime, set: (LocalTime) -> Unit) {
+fun TimeButton(host: MainActivity, label: String, time: LocalTime, set: (LocalTime) -> Unit) {
     val is24Hour = DateFormat.is24HourFormat(host)
     val text = time.format(DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a"))
     TextButton({
