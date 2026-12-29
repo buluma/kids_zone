@@ -30,7 +30,7 @@ enum class Ending { PARENT, TIME, REBOOT }
 sealed interface Happening
 
 @Serializable @SerialName("session.started")
-data class SessionStarted(val minutes: Int, val managed: Boolean) : Happening
+data class SessionStarted(val minutes: Int, val managed: Boolean, val automatic: Boolean = false) : Happening
 
 @Serializable @SerialName("session.switched")
 data class SessionSwitched(val from: String, val to: String) : Happening
@@ -97,7 +97,7 @@ private fun Reason.because(window: String?) = when (this) {
 
 /** Tells a parent what happened. [label] names an app and [name] a child. */
 fun Happening.describe(label: (String) -> String, name: (String) -> String): String = when (this) {
-    is SessionStarted -> "Session started • $minutes min"
+    is SessionStarted -> "Session started ${if (automatic) "automatically " else ""}• $minutes min"
     is SessionSwitched -> "Session moved from ${name(from)} to ${name(to)}"
     is SessionEnded -> "Session ended • " + when (how) {
         Ending.PARENT -> "By a parent"
@@ -237,6 +237,7 @@ fun Zone.report(e: Exception) {
 
 /** Records how a session ended. Only the first call for a session counts. */
 fun Zone.noteEnd(session: Session) {
+    if (!session.timed) return
     note(session.id, SessionEnded(when {
         session.boot != boot() -> Ending.REBOOT
         left(session) == 0L -> Ending.TIME

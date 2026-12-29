@@ -39,6 +39,14 @@ A parent can add extra time for today to any limit, from the child's card in par
 
 Rules apply during a session.
 
+## Automatic start
+
+On a managed device, open Change automatic start in parent controls to choose a child, days and times of up to 12 hours. The session starts at the first time and ends at the second without a parent, even if another app is open. If the screen is locked, Kids Zone opens as soon as someone unlocks it. A phone call delays the start until the call ends. Rules and daily limits still apply. If two times overlap, the earlier one runs to its end first.
+
+Afterwards the device stays locked until the next start. Parent exit unlocks the device and ends that time for the day. Use Continue to go on with it, or Lock until then to lock the device until the next start. Skip today stops everything that would still start today. It does not lock the device.
+
+After a restart the session continues until its usual end. Nothing starts while the clock is not trusted, for example after someone changed it by hand, until automatic time is on or a parent confirms the date. Shared devices have no automatic start, because Android would not let Kids Zone open or lock anything there.
+
 ## App time
 
 Turn on usage access for Kids Zone under Device checks. Android requires a parent to do this in Settings, including on managed devices. During a session Kids Zone then measures how long each approved app is on screen, and the time spent outside Kids Zone overall. Emergency calls do not count. Parent controls show today's totals for each child. Time without usage access is shown as not measured. In split screen only the app opened last counts.
@@ -55,8 +63,8 @@ The history shows 31 days of use and is not exported. It leaves the device only 
 
 Use a fresh disposable AVD with no accounts. Verify the AVD name, emulator serial and absence of an existing owner. Install Kids Zone and provision **only that emulator** with `adb -s "$EMULATOR_SERIAL" shell dpm set-device-owner space.opsio.kidszone/.Owner`. Restart Kids Zone before starting a session. Never provision a personal phone for testing.
 
-Starting a managed session sets persistent Home and lock task. It also locks the date, time and time zone in Android Settings until parent exit. Network time still corrects the clock if automatic time is on. Restarting into safe mode is blocked until parent exit too. If Kids Zone breaks during a session and parent exit stops working, safe mode cannot rescue the device. That leaves a computer with USB debugging already on, or a factory reset from recovery. The app checks the current installation time when applying the allowlist. The session expires on reboot, leaving the parent gate available. If Kids Zone crashes while it is on screen, Android unlocks the device and shows the normal launcher. Kids Zone comes back and locks it again, usually within ten seconds, until a parent ends the session. Parent exit clears the Home preference, lock-task list, clock lock and safe mode block. It does not remove device ownership. Discard the test AVD after testing. Production deprovisioning and recovery validation are still required.
+Starting a managed session sets persistent Home and lock task. It also locks the date, time and time zone in Android Settings until parent exit. Network time still corrects the clock if automatic time is on. Restarting into safe mode is blocked until parent exit too. If Kids Zone breaks during a session and parent exit stops working, safe mode cannot rescue the device. That leaves a computer with USB debugging already on, or a factory reset from recovery. The app checks the current installation time when applying the allowlist. The session expires on reboot, leaving the parent gate available, unless an automatic start is due. If Kids Zone crashes while it is on screen, Android unlocks the device and shows the normal launcher. Kids Zone comes back and locks it again, usually within ten seconds, until a parent ends the session. Parent exit clears the Home preference, lock-task list, clock lock and safe mode block. It does not remove device ownership. Discard the test AVD after testing. Production deprovisioning and recovery validation are still required.
 
 ## Local export
 
-Use Export or restore profiles, choose a file, then authenticate and enter a separate passphrase of at least 12 characters. Exports use PBKDF2-HMAC-SHA256 with a random salt and AES-GCM. Keep the file and passphrase safe. Restore adds profiles with fresh identifiers. Reapprove each application and set child PINs again. Parent authentication, active sessions, device policy and grants stay local. An export cannot reset a forgotten PIN.
+Use Export or restore profiles, choose a file, then authenticate and enter a separate passphrase of at least 12 characters. Exports use PBKDF2-HMAC-SHA256 with a random salt and AES-GCM. Keep the file and passphrase safe. Restore adds profiles with fresh identifiers. Reapprove each application and set child PINs again. Parent authentication, active sessions, automatic starts, device policy and grants stay local. An export cannot reset a forgotten PIN.

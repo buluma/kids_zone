@@ -46,6 +46,20 @@ data class Window(
     val id: String = UUID.randomUUID().toString()
 )
 
+/** One run of a weekly time. [day] is the day it starts. */
+data class Span(val day: LocalDate, val from: ZonedDateTime, val until: ZonedDateTime) {
+    fun covers(now: ZonedDateTime) = !now.isBefore(from) && now.isBefore(until)
+}
+
+/** Every run from yesterday, which may still be going on, to the same weekday next week. */
+fun spans(days: Set<DayOfWeek>, start: LocalTime, end: LocalTime, now: ZonedDateTime) = (-1L..7L).asSequence()
+    .map { now.toLocalDate().plusDays(it) }
+    .filter { it.dayOfWeek in days }
+    .map { day ->
+        val lastDay = if (end > start) day else day.plusDays(1)
+        Span(day, day.atTime(start).atZone(now.zone), lastDay.atTime(end).atZone(now.zone))
+    }
+
 /**
  * Days that differ from the usual week, such as a holiday. The times in [skipped] do not start on them.
  * [unrestricted] lifts the daily limits. Otherwise [limitsLike] borrows another weekday's limits.
@@ -180,20 +194,14 @@ data class Rules(
     fun withoutWindow(id: String) = copy(windows = windows.filter { it.id != id },
         dates = dates.map { it.copy(skipped = it.skipped - id) })
 
-    /** Starts and ends from yesterday, which may still be running, to the same weekday next week. */
-    private fun occurrences(window: Window, now: ZonedDateTime, trusted: Boolean) = (-1L..7L).asSequence()
-        .map { now.toLocalDate().plusDays(it) }
-        .filter { it.dayOfWeek in window.days && !(trusted && specialDate(it)?.skipped?.contains(window.id) == true) }
-        .map { day ->
-            val lastDay = if (window.end > window.start) day else day.plusDays(1)
-            day.atTime(window.start).atZone(now.zone) to lastDay.atTime(window.end).atZone(now.zone)
-        }
+    private fun occurrences(window: Window, now: ZonedDateTime, trusted: Boolean) = spans(window.days, window.start, window.end, now)
+        .filter { !(trusted && specialDate(it.day)?.skipped?.contains(window.id) == true) }
 
-    private fun activeUntil(window: Window, now: ZonedDateTime, trusted: Boolean) = occurrences(window, now, trusted)
-        .firstOrNull { (from, until) -> !now.isBefore(from) && now.isBefore(until) }?.second
+    private fun activeUntil(window: Window, now: ZonedDateTime, trusted: Boolean) =
+        occurrences(window, now, trusted).firstOrNull { it.covers(now) }?.until
 
     private fun nextStart(window: Window, now: ZonedDateTime, trusted: Boolean) = occurrences(window, now, trusted)
-        .firstOrNull { (from, _) -> from.isAfter(now) }?.let { (from, _) -> Duration.between(now, from).toMillis() }
+        .firstOrNull { it.from.isAfter(now) }?.let { Duration.between(now, it.from).toMillis() }
 
     private fun left(reason: Reason, limit: Long?, bonus: Long?, used: Long?) =
         limit?.let { reason to (it + (bonus ?: 0) - (used ?: 0)).coerceAtLeast(0) }

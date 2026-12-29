@@ -40,13 +40,7 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Field("Name", window.name) { replace(index, window.copy(name = it.take(24))) }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DayOfWeek.entries.forEach { day ->
-                        val on = day in window.days
-                        FilterChip(on, { replace(index, window.copy(days = if (on) window.days - day else window.days + day)) },
-                            { Text(day.getDisplayName(TextStyle.SHORT, Locale.getDefault())) })
-                    }
-                }
+                DayChips(window.days) { replace(index, window.copy(days = it)) }
                 Row {
                     TimeButton(host, "From", window.start) { replace(index, window.copy(start = it)) }
                     TimeButton(host, "To", window.end) { replace(index, window.copy(end = it)) }
@@ -77,6 +71,16 @@ fun RulesTab(host: MainActivity, draft: Profile, set: (Rules) -> Unit) = with(ho
         val on = app.pkg in rules.blocked
         Toggle("Pause ${app.label}", on) {
             set(rules.copy(blocked = if (on) rules.blocked - app.pkg else rules.blocked + app.pkg))
+        }
+    }
+}
+
+@Composable
+fun DayChips(days: Set<DayOfWeek>, set: (Set<DayOfWeek>) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        DayOfWeek.entries.forEach { day ->
+            val on = day in days
+            FilterChip(on, { set(if (on) days - day else days + day) }, { Text(day.short()) })
         }
     }
 }
@@ -118,7 +122,7 @@ private fun LimitEditor(host: MainActivity, draft: Profile, approved: List<Insta
     TextButton({ set(rules.copyLimits(day)) }) { Text("Use $name's limits every day") }
 }
 
-private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.getDefault())
+fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.getDefault())
 
 @Composable
 private fun SpecialDates(host: MainActivity, rules: Rules, set: (Rules) -> Unit) {

@@ -10,7 +10,7 @@ import java.util.Date
 import kotlinx.coroutines.delay
 
 /** Stops a typing mistake from leaving a device in a session for days. */
-private const val LONGEST_MINUTES = 12 * 60L
+const val LONGEST_MINUTES = 12 * 60L
 
 /** Milliseconds for typed minutes, or null when they are not between 1 minute and 12 hours. */
 fun sessionMinutes(text: String): Long? = text.toLongOrNull()?.takeIf { it in 1..LONGEST_MINUTES }?.times(60_000)

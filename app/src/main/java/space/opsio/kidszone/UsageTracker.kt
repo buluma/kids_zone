@@ -57,7 +57,7 @@ suspend fun Zone.beginUsage(session: Session, screen: Screen = Screen()) = optio
 }
 
 /** What is on screen now, from recent events. Unknown when nothing opened in that time. */
-private suspend fun Zone.currentScreen() = withContext(Dispatchers.IO) {
+suspend fun Zone.currentScreen() = withContext(Dispatchers.IO) {
     if (atHome) return@withContext Screen()
     val now = System.currentTimeMillis()
     screenEvents(now - 2 * 3_600_000, now + 1).orEmpty().fold(Screen(known = false), Screen::after)
