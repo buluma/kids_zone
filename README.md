@@ -14,7 +14,7 @@ For device tests use a disposable Android 15 AOSP emulator with Clock and Calend
 
 Open Settings → Family server in parent controls, then enter the server's address, a code from `bun run admin pair` and the parent PIN. The address must use HTTPS with a certificate Android trusts. An unpaired device sends nothing.
 
-A paired device sends every 15 minutes and after a session, on Wi-Fi that is not metered. Send now works on any network. It sends profiles without PINs and wallpapers, the names of installed apps, daily app time, extra time, the device's model and settings, and the history. Events wait up to 90 days of use while the server cannot be reached. Nothing the server answers can change a rule, a session or the lock, and those work the same without it.
+On an unmetered connection, a paired device batches changes for one second and sends new events, profile edits and updated daily totals while the app is running. During sessions, usage is saved about every 15 seconds with a five-second buffer for late Android events. Android also schedules a sync after a session and every 15 minutes as a fallback. Connectivity and background restrictions can delay uploads. Refresh the reports page to see new data. Send now works on any network. It sends profiles without PINs and wallpapers, the names of installed apps, daily app time, extra time, the device's model and settings, and the history. Events wait up to 90 days of use while the server cannot be reached. Nothing the server answers can change a rule, a session or the lock, and those work the same without it.
 
 Unpairing or a revoked device stops sending. What the server has stays there. `contract/` holds example messages that the tests of both sides read.
 
@@ -27,7 +27,7 @@ Unpairing or a revoked device stops sending. What the server has stays there. `c
 
 ## Shared phones
 
-With biometric access enabled under Settings, tap **Start session** on the welcome screen and authenticate. The default is 30 minutes. You can select 1 hour, 2 hours or 3 hours and choose a different child before starting. For custom times, open parent controls and choose Start on the child’s card. Use the parent PIN if biometrics are unavailable.
+With biometric access enabled under Settings, tap **Start session** on the welcome screen and authenticate. Parent exit opens the biometric prompt automatically when enabled. Choose Use PIN to fall back to the parent PIN. The default session length is 30 minutes. You can select 1 hour, 2 hours or 3 hours and choose a different child before starting. For custom times, open parent controls and choose Start on the child’s card. Use the parent PIN if biometrics are unavailable.
 
 Enable **Usage access** and **Appear on top** for Kids Zone under Device checks. With both enabled, quick start uses **Shared device**. Wait for **SHARED DEVICE** before handing over. Approved apps can open in separate tasks. Kids Zone checks the foreground app against the current profile, installation and time limits. It tries to cover unapproved apps and bring the child screen back, including after expiry until Parent exit. Optional accessibility support checks window package names to detect switches sooner. It does not request access to screen contents.
 

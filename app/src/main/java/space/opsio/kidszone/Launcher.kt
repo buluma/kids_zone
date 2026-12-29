@@ -204,12 +204,40 @@ private fun Credentials(host: MainActivity, mode: String) = with(host) {
 @Composable
 private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
     var pin by remember { mutableStateOf("") }
-    val signal = remember { CancellationSignal() }
-    DisposableEffect(Unit) { onDispose { signal.cancel() } }
     val biometrics = settings.biometric && canUseBiometrics()
+    var pending by remember { mutableStateOf<CancellationSignal?>(null) }
+    DisposableEffect(settings.session, biometrics) {
+        onDispose { pending?.cancel(); pending = null }
+    }
+    fun prompt() {
+        if (pending != null || busy || !biometrics) return
+        val signal = CancellationSignal()
+        val initial = generation
+        pending = signal
+        BiometricPrompt.Builder(host).setTitle("Parent access")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setNegativeButton("Use PIN", mainExecutor) { _, _ -> if (pending === signal) pending = null }
+            .build().authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationError(code: Int, error: CharSequence) {
+                    if (pending === signal) pending = null
+                }
+
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (pending !== signal || signal.isCanceled || generation != initial) return
+                    pending = null
+                    if (state?.session == settings.session && state?.biometric == true && state?.pin == settings.pin)
+                        work { endSession() }
+                }
+            })
+    }
+    LaunchedEffect(settings.session, biometrics) {
+        if (settings.promptOnExit(biometrics)) prompt()
+    }
     Panel(if (settings.session == null) "Welcome back" else "Parent access") {
         if (settings.session == null && biometrics && file == null) QuickStart(host, settings)
+        if (biometrics) Action("Use biometrics", !busy && pending == null) { prompt() }
         Text(when {
+            biometrics -> "Or use your parent PIN."
             settings.session != null -> "Enter your PIN to end the session and open parent controls."
             profiles.isEmpty() -> "Enter your PIN to add your first child."
             else -> "Enter your PIN to open parent controls."
@@ -234,18 +262,6 @@ private fun Unlock(host: MainActivity, settings: Settings) = with(host) {
                     requestPinning()
                 }
             }
-        }
-        if (biometrics) {
-            TextButton({
-                BiometricPrompt.Builder(host).setTitle("Parent access")
-                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-                    .setNegativeButton("Use PIN", mainExecutor) { _, _ -> }.build()
-                    .authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            if (!signal.isCanceled) work { endSession() }
-                        }
-                    })
-            }) { Text("Use biometrics") }
         }
         TextButton({ page = "recover"; message = "" }) { Text("Use recovery code") }
     }

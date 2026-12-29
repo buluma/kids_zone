@@ -61,6 +61,8 @@ data class Settings(
     /** Nothing starts by itself on this day. */
     @Serializable(with = LocalDateSerializer::class) val skipped: LocalDate? = null
 ) {
+    fun promptOnExit(available: Boolean) = session != null && biometric && available
+
     /** A prompt may outlive a PIN change or race an automatic start. Check again inside the settings edit. */
     fun startSession(request: Session, authorized: Settings, managedDevice: Boolean, byBiometric: Boolean,
         pinScreen: Boolean = true): Settings {

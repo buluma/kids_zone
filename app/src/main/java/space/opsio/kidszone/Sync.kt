@@ -2,6 +2,8 @@ package space.opsio.kidszone
 
 import android.app.role.RoleManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import androidx.datastore.preferences.core.edit
@@ -14,6 +16,8 @@ import java.security.GeneralSecurityException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -193,6 +197,7 @@ suspend fun Zone.unpair() {
 
 private fun Zone.stopSyncing() {
     WorkManager.getInstance(this).cancelUniqueWork("family")
+    WorkManager.getInstance(this).cancelUniqueWork("family now")
 }
 
 /**
@@ -245,6 +250,36 @@ suspend fun Zone.sync() = syncing.withLock {
 }
 
 private val onWifi = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+
+/** One upload per burst. A change during the upload stays queued for the next pass. */
+internal suspend fun Channel<Unit>.processSyncRequests(send: suspend () -> Unit) {
+    for (request in this) {
+        delay(1000)
+        tryReceive()
+        send()
+    }
+}
+
+suspend fun Zone.requestSync() {
+    optional({ Log.e(TAG, diagnostics(it)) }) {
+        if (family.first().paired) syncRequests.trySend(Unit)
+    }
+}
+
+fun Zone.startLiveSync() {
+    notes.launch {
+        syncRequests.processSyncRequests {
+            // Recording a sync failure as a history event here would trigger another upload.
+            optional({ Log.e(TAG, diagnostics(it)) }) {
+                if (!family.first().paired) return@optional
+                val network = getSystemService(ConnectivityManager::class.java)
+                val capabilities = network.getNetworkCapabilities(network.activeNetwork)
+                if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true) sync()
+                else syncSoon()
+            }
+        }
+    }
+}
 
 /** Sends soon, for example after a session. The delay lets the last events reach the history. */
 fun Zone.syncSoon() {

@@ -82,6 +82,15 @@ class PolicyTest {
         assertNull(foregroundPackage(null, "paint"))
     }
 
+    @Test fun onlyAnOptedInActiveSessionPromptsAutomaticallyOnParentExit() {
+        val prefs = Settings(biometric = true)
+        val active = prefs.copy(session = Session(ada.id, 2, 900))
+        assertFalse(prefs.promptOnExit(true))
+        assertTrue(active.promptOnExit(true))
+        assertFalse(active.promptOnExit(false))
+        assertFalse(active.copy(biometric = false).promptOnExit(true))
+    }
+
     @Test fun categoriesComeOnlyFromAllowedApps() {
         val child = ada.copy(groups = mapOf("paint" to "Art", "notes" to "School", "blank" to " "))
         assertEquals(listOf("Art"), child.categories(listOf("paint", "blank")))
