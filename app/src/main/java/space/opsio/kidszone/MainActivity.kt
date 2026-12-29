@@ -10,6 +10,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
+import java.time.ZonedDateTime
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -67,8 +68,22 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         zone.atHome = true
         zone.noteAccess()
+        refresh()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Parent controls may still be open when a session starts by itself.
+        if (intent.getBooleanExtra(STARTED, false)) closeParent()
+    }
+
+    fun refresh() {
         refresh?.cancel()
         refresh = lifecycleScope.launch {
+            optional(zone::report) {
+                if (zone.startAutomatic() != null) closeParent()
+                zone.setStartAlarm()
+            }
             val settings = zone.settings.first()
             val children = zone.profiles()
             val current = settings.session
@@ -86,8 +101,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        activeWork?.cancel()
         refresh?.cancel()
+        closeParent()
+    }
+
+    /** Leaves nothing a child should not see, such as a new recovery code. */
+    private fun closeParent() {
+        activeWork?.cancel()
         generation++
         page = "locked"
         message = ""
@@ -135,7 +155,7 @@ class MainActivity : ComponentActivity() {
 
     suspend fun endSession() {
         state?.session?.let(zone::noteEnd)
-        update { it.copy(session = null, managed = false) }
+        update { it.copy(session = null, managed = false).endAutomatic(ZonedDateTime.now()) }
         stopService(Intent(this, SessionTimer::class.java))
         SessionTimer.cancelAlarms(this)
         devicePolicy { zone.owner.release() }

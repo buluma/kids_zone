@@ -1,5 +1,6 @@
 package space.opsio.kidszone
 
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.serialization.Serializable
 
@@ -30,6 +31,9 @@ data class Profile(
 
 @Serializable
 data class Session(val id: String, val boot: Int, val deadline: Long) {
+    /** False when this only keeps the device locked until the next automatic start. */
+    val timed get() = deadline > 0
+
     fun remaining(currentBoot: Int, elapsed: Long) =
         if (boot == currentBoot && boot >= 0) (deadline - elapsed).coerceAtLeast(0) else 0L
 }
@@ -46,7 +50,10 @@ data class Settings(
     val session: Session? = null,
     val managed: Boolean = false,
     val hideNames: Boolean = true,
-    val otherFailures: Map<String, Attempts> = emptyMap()
+    val otherFailures: Map<String, Attempts> = emptyMap(),
+    val starts: List<AutoStart> = emptyList(),
+    /** Nothing starts by itself on this day. */
+    @Serializable(with = LocalDateSerializer::class) val skipped: LocalDate? = null
 ) {
     /** Child profiles use their id, so no child PIN attempt affects the parent PIN or recovery code. */
     fun attempts(credential: String) =

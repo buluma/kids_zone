@@ -37,6 +37,7 @@ fun Parent(host: MainActivity) = with(host) {
     var extra by remember { mutableStateOf<Profile?>(null) }
     var history by remember { mutableStateOf<Profile?>(null) }
     var family by remember { mutableStateOf(false) }
+    var starts by remember { mutableStateOf(false) }
     var choice by remember { mutableStateOf(SessionChoice()) }
     var pin by remember { mutableStateOf("") }
     val prefs = state!!
@@ -53,6 +54,8 @@ fun Parent(host: MainActivity) = with(host) {
         HistoryPanel(host, history!!) { history = null }
     } else if (family) {
         FamilyPanel(host) { family = false }
+    } else if (starts) {
+        StartEditor(host) { starts = false }
     } else if (start != null) {
         val profile = start!!
         Panel("Time for ${profile.name}") {
@@ -97,6 +100,7 @@ fun Parent(host: MainActivity) = with(host) {
             }
         }
         Action("Add child") { edit = Profile(name = "") }
+        AutomaticStarts(host) { starts = true }
         Text("Security", style = MaterialTheme.typography.titleLarge)
         TextButton({ page = "change" }) { Text("Change PIN and recovery code") }
         if (canUseBiometrics()) {

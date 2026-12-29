@@ -30,8 +30,9 @@ fun ChildHome(host: MainActivity, child: Profile?, session: Session) = with(host
         }
     }
     if (child == null || left <= 0 || (state!!.managed && !zone.owner.locked)) {
-        Panel(if (left <= 0) "Time is up" else "Session paused") {
+        Panel(if (!session.timed) "Kids Zone is locked" else if (left <= 0) "Time is up" else "Session paused") {
             Text("Ask a parent to unlock Kids Zone.")
+            if (left <= 0 && zone.owner.dedicated) state!!.nextAutomatic(ZonedDateTime.now())?.let { Text("Opens again ${it.span.describe(host)}.") }
         }
         return@with
     }

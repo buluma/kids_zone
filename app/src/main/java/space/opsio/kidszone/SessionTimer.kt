@@ -10,6 +10,12 @@ import java.time.ZonedDateTime
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 
+fun Context.setExactAlarm(type: Int, time: Long, wake: PendingIntent) {
+    val alarms = getSystemService(AlarmManager::class.java)
+    if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(type, time, wake)
+    else alarms.setAndAllowWhileIdle(type, time, wake)
+}
+
 class SessionTimer : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val zone get() = application as Zone
@@ -75,16 +81,23 @@ class SessionTimer : Service() {
                         zone.owner.restrict(null)
                         showHome()
                     }
-                    notices.notify(3, notice("warning", "Time is up"))
+                    if (session.timed) notices.notify(3, notice("warning", "Time is up"))
                     zone.noteEnd(session)
                 } finally {
                     // Runs last so measuring never delays closing the child's apps.
                     usage?.finish()
                 }
                 if (state.managed && zone.owner.dedicated) notices.notify(1, notice("timer", "Waiting for a parent"))
-                // A managed device stays locked until a parent ends the session.
+                // A managed device stays locked until a parent ends the session or the next one starts by itself.
+                var nextLook = 0L
                 while (state.managed && zone.owner.dedicated) {
                     keepLocked(child)
+                    val elapsed = SystemClock.elapsedRealtime()
+                    if (elapsed >= nextLook) {
+                        nextLook = elapsed + 15_000
+                        // A new session restarts this block, which must not stop it from being shown.
+                        withContext(NonCancellable) { optional(zone::report) { zone.followStarts() } }
+                    }
                     delay(1000)
                 }
                 stopSelf()
@@ -103,7 +116,7 @@ class SessionTimer : Service() {
             nextGuard = elapsed + 5_000
             setAlarm(GUARD, elapsed + 10_000, AlarmManager.ELAPSED_REALTIME)
         }
-        if (zone.owner.dedicated && !zone.owner.locked && !zone.atHome && !zone.owner.emergencyOpen(child)) {
+        if (zone.owner.dedicated && !zone.owner.locked && !zone.atHome && !zone.owner.screenLocked && !zone.owner.emergencyOpen(child)) {
             zone.note(child?.id, LockRestored, zone.eachMinute("lock"))
             showHome()
         }
@@ -183,11 +196,7 @@ class SessionTimer : Service() {
     }
 
     private fun setAlarm(request: Int, time: Long, type: Int = AlarmManager.ELAPSED_REALTIME_WAKEUP) {
-        if (time <= SystemClock.elapsedRealtime()) return
-        val alarms = getSystemService(AlarmManager::class.java)
-        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
-            alarms.setExactAndAllowWhileIdle(type, time, wake(this, request))
-        else alarms.setAndAllowWhileIdle(type, time, wake(this, request))
+        if (time > SystemClock.elapsedRealtime()) setExactAlarm(type, time, wake(this, request))
     }
 
     companion object {

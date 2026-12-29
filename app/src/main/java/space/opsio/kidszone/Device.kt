@@ -2,6 +2,7 @@ package space.opsio.kidszone
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -9,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.media.AudioManager
 import android.os.UserManager
 import android.provider.MediaStore
 import android.telecom.TelecomManager
@@ -93,6 +95,12 @@ class Device(private val app: Zone) {
     }
 
     fun enter(activity: Activity, profile: Profile?) {
+        prepare(profile)
+        if (!locked) activity.startLockTask()
+    }
+
+    /** Everything a locked device needs except the lock itself. */
+    fun prepare(profile: Profile?) {
         check(dedicated)
         emergencyActive = false
         restrict(profile)
@@ -109,7 +117,6 @@ class Device(private val app: Zone) {
         policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_DATE_TIME)
         // Safe mode starts without Kids Zone. Only sessions block it, so a parent can still use it to rescue the device.
         policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
-        if (!locked) activity.startLockTask()
     }
 
     fun release() {
@@ -132,6 +139,15 @@ class Device(private val app: Zone) {
         return setOfNotNull(emergencyDialer(Intent(DIAL_EMERGENCY))?.packageName,
             telecom?.defaultDialerPackage, telecom?.systemDialerPackage)
     }
+
+    /**
+     * Android's own lock screen is showing. Locking the device then hides it, but the Home key stops working until
+     * the device is unlocked, so a child could not leave an app.
+     */
+    val screenLocked get() = app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    /** Any phone call. Locking the device would hide its call screen. */
+    val inCall get() = app.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_IN_CALL
 
     fun emergency(activity: Activity) {
         val intent = Intent(DIAL_EMERGENCY)

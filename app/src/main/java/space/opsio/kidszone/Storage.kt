@@ -124,7 +124,7 @@ class Zone : Application() {
     suspend fun save(profiles: List<Profile>) = db.save(profiles.map { Child(it.id, Json.encodeToString(it)) })
     suspend fun remove(id: String) {
         db.remove(id)
-        change { it.withAttempts(id, Attempts()) }
+        change { it.withAttempts(id, Attempts()).copy(starts = it.starts.filter { start -> start.child != id }) }
         changeUsage { it.forget(id) }
         history.forget(id)
     }
