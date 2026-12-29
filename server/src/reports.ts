@@ -2,7 +2,9 @@ import type { Json } from './batch.ts';
 import { describe, describeExtra, type Names } from './describe.ts';
 import type { Store } from './store.ts';
 
-const DAY = 24 * 3_600_000;
+const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const DAY = 24 * HOUR;
 const AWAY = 2 * DAY;
 const TREND = 30;
 
@@ -114,6 +116,47 @@ export function childDays(store: Store, child: number, from: string, to: string)
     });
   }
   return days;
+}
+
+export interface Hours {
+  /** The 24 hours up to now, oldest first. */
+  bars: { from: number; used: number }[];
+  apps: App[];
+  /** Time in a day's total that no recorded use explains, such as an app that is still open. */
+  untimed: { date: string; ms: number }[];
+}
+
+/** Daily totals have no time of day, so this goes by when each app was used. [days] are yesterday and today. */
+function lastHours(store: Store, child: number, days: Day[]): Hours {
+  const now = store.time();
+  const start = now - DAY;
+  const uses = store.db
+    .query(
+      `SELECT day, wall, events.data->>'pkg' AS pkg, coalesce(label, events.data->>'pkg') AS label, events.data->>'time' AS ms,
+         events.data->>'approved' AS approved
+       FROM events JOIN profiles ON profiles.device_id = events.device_id AND profiles.id = events.profile_id
+       LEFT JOIN apps ON apps.device_id = events.device_id AND apps.pkg = events.data->>'pkg'
+       WHERE child_id = $child AND type = 'app.used' AND (day >= $first OR wall > $start - ${DAY})`,
+    )
+    .all({ child, start, first: days[0]!.date }) as (App & { day: string; wall: number; approved: number })[];
+  const bars = Array.from({ length: 24 }, (_, index) => ({ from: start + index * HOUR, used: 0 }));
+  const apps = new Map<string, App>();
+  const timed = new Map<string, number>();
+  for (const { day, wall, pkg, label, ms, approved } of uses) {
+    if (!Number.isSafeInteger(ms) || ms <= 0) continue;
+    timed.set(day, (timed.get(day) ?? 0) + ms);
+    let inside = 0;
+    for (const bar of bars) {
+      const part = Math.max(0, Math.min(wall + ms, bar.from + HOUR) - Math.max(wall, bar.from));
+      bar.used += part;
+      inside += part;
+    }
+    if (inside > 0 && approved) apps.set(pkg, { pkg, label, ms: inside + (apps.get(pkg)?.ms ?? 0) });
+  }
+  const untimed = days
+    .map(({ date, used }) => ({ date, ms: used - (timed.get(date) ?? 0) }))
+    .filter(({ ms }) => ms >= MINUTE);
+  return { bars, apps: [...apps.values()].sort(byTime), untimed };
 }
 
 export interface EventQuery {
@@ -245,12 +288,14 @@ export function report(store: Store, query: EventQuery & { child?: number; range
       apps.set(app.pkg, { ...app, ms: app.ms + (apps.get(app.pkg)?.ms ?? 0) });
     }
     const timeline = childEvents(store, child.id, query);
+    const hours = range === 1 ? lastHours(store, child.id, recent.slice(-2)) : null;
     chosen = {
       ...child,
       days,
       recent,
       allowance: allowance(store, child.id, child.today),
-      apps: [...apps.values()].sort(byTime),
+      hours,
+      apps: hours?.apps ?? [...apps.values()].sort(byTime),
       ...timeline,
     };
   }

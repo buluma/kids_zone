@@ -237,3 +237,46 @@ test('only shows a reliable current device allowance and includes granted time',
   now += 24 * hour;
   expect(allowance()).toBeNull();
 });
+
+describe('the last 24 hours', () => {
+  const use = (wall: number, time: number, date: string, more: Record<string, unknown> = {}) => ({
+    id: `used:${wall}`,
+    profile: ada,
+    day: date,
+    at: { wall, zone: 'Africa/Nairobi', elapsed: 0, boot: 1, automatic: true },
+    data: { type: 'app.used', pkg: 'com.android.deskclock', time, approved: true, ...more },
+  });
+  const hours = () => report(store, { child: child(), range: 1 }).chosen!.hours!;
+
+  test('place each use in the hours it covered and leave out what is older', () => {
+    const start = now - 24 * hour;
+    send({
+      apps: request.apps,
+      events: [
+        use(start - 10 * minute, 15 * minute, '2026-12-27'),
+        use(now - 70 * minute, 30 * minute, '2026-12-28'),
+        use(now - 5 * minute, 2 * minute, '2026-12-28', { pkg: 'launcher', approved: false }),
+        use(start - 3 * hour, 20 * minute, '2026-12-27'),
+      ],
+    });
+    const { bars, apps } = hours();
+    expect(bars).toHaveLength(24);
+    expect(bars[0]).toEqual({ from: start, used: 5 * minute });
+    expect(bars.slice(-2).map(bar => bar.used)).toEqual([10 * minute, 22 * minute]);
+    expect(bars.reduce((sum, bar) => sum + bar.used, 0)).toBe(37 * minute);
+    expect(apps).toEqual([{ pkg: 'com.android.deskclock', label: 'Clock', ms: 35 * minute }]);
+  });
+
+  test('say how much of a day has no time of day', () => {
+    send({
+      days: [day('2026-12-27'), day('2026-12-28')],
+      events: [use(now - hour, 30 * minute, '2026-12-28')],
+    });
+    expect(hours().untimed).toEqual([{ date: '2026-12-27', ms: 30 * minute }]);
+  });
+
+  test('are only worked out when asked for', () => {
+    send();
+    expect(report(store, { child: child(), range: 7 }).chosen!.hours).toBeNull();
+  });
+});

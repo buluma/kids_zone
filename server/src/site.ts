@@ -109,7 +109,7 @@ export function site(store: Store, parents: Parents, { port, hostname = '127.0.0
           const id = query.get('child');
           const chosen = events(query);
           const range = query.get('range') ?? '30';
-          if (!['7', '14', '30'].includes(range)) throw new Invalid('Choose 7, 14 or 30 days');
+          if (!['1', '7', '14', '30'].includes(range)) throw new Invalid('Choose 24 hours or 7, 14 or 30 days');
           const result = report(store, { ...chosen, range: Number(range), child: id ? whole(id, 'child') : undefined });
           return page(reportPage(result, chosen), id && !result.chosen ? 404 : 200);
         }),

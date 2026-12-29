@@ -124,6 +124,14 @@ describe('the page', () => {
     expect((await get('/?range=999', session)).status).toBe(400);
   });
 
+  test('shows the last 24 hours by the hour and what it had to leave out', async () => {
+    const page = await (await get('/?range=1', await login())).text();
+    for (const text of ['last 24 hours', '14 days', 'Now', 'Sunday 27 December: 20 min has no recorded time of day'])
+      expect(page).toContain(text);
+    expect(page).not.toContain('last 1 days');
+    expect(await (await get('/', await login())).text()).toContain('range=1" >24 hours<');
+  });
+
   test('shows today, the trend, apps, the timeline and devices', async () => {
     const page = await (await get('/', await login())).text();
     for (const text of ['Ada', 'Zuri', '6 min', 'Clock', 'Session started • 30 min', 'Tablet', '<svg', '<table'])
